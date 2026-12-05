@@ -497,6 +497,12 @@ pub fn run() {
         .manage(OpenedFiles::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                // 주 창만 크기·위치 기억 (시트 창은 그때그때)
+                .with_filter(|label| label == "main")
+                .build(),
+        )
         .setup(|app| {
             let docs = app
                 .path()
