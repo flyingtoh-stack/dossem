@@ -1,6 +1,8 @@
 //! 글방 v2 데이터 모델. 파일(info.json · group.json)에 그대로 저장되는 모양이다.
 
+pub mod filter;
 pub mod order;
+pub mod quick_open;
 
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +42,27 @@ pub struct GroupInfo {
     pub sort: SortMode,
     #[serde(default)]
     pub keywords: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<Goal>,
+}
+
+/// 프로젝트 정보 (`projects/<id>/project.json`) — 독립 라이브러리: 본문(main) + 추가 항목(extras)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectInfo {
+    pub id: String,
+    pub name: String,
+    pub order: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    /// 보관함으로 옮긴 날 (보관 중이면 Some)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<String>,
+    /// 기억해 둔 내보내기 스타일
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export_style: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<Goal>,
 }

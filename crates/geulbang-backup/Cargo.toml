@@ -1,0 +1,15 @@
+[package]
+name = "geulbang-backup"
+description = "글방 v2 자동 백업: 라이브러리 스냅샷(tar.zst), 보관 규칙(시간·일·주·월), 되살리기"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tar = "0.4"
+zstd = "0.13"
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
