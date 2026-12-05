@@ -64,13 +64,8 @@ function loadPrefs(): Prefs {
 const TODO_STAGE: Record<string, string> = {
   '쓰기 도구(AI)': 'M7 교정·AI',
   발행: 'M7 발행 (WordPress·Ghost·Micro.blog)',
-  '프로젝트 메뉴': 'M3 정리',
   표: 'M5 표 편집기',
-  'PDF 내보내기': 'M5 내보내기',
-  'DOCX 내보내기': 'M5 내보내기',
-  'ePub 내보내기': 'M5 내보내기',
   'iCloud 동기화': 'M8 동기화·iPad',
-  템플릿: 'M3 정리',
 };
 
 function fmtDate(iso: string) {
@@ -125,7 +120,10 @@ export function App() {
   const [extras, setExtras] = useState<Extras | null>(null);
   const [docInfo, setDocInfo] = useState<{ id: string; created: string; modified: string } | null>(null);
   const [projStats, setProjStats] = useState<ProjectStats | null>(null);
-  const [projPop, setProjPop] = useState<null | 'stats' | 'history'>(null);
+  const [projPop, setProjPop] = useState<null | 'stats' | 'history' | 'menu'>(null);
+  const [templates, setTemplates] = useState<SheetRow[]>([]);
+  const [tplMenu, setTplMenu] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const back = useRef<string[]>([]);
   const fwd = useRef<string[]>([]);
   const editor = useRef<EditorHandle>(null);
@@ -383,6 +381,47 @@ export function App() {
       .catch(() => setProjStats(null));
   }, [project, rows]);
 
+  // 프로젝트 템플릿 목록 (템플릿 그룹에서 고치면 다시)
+  useEffect(() => {
+    if (!project) return setTemplates([]);
+    void api
+      .templates(project.path)
+      .then(setTemplates)
+      .catch(() => setTemplates([]));
+  }, [project, place?.path === project?.templates ? rows : null]);
+
+  const newFromTemplate = async (tpl: SheetRow) => {
+    setTplMenu(false);
+    if (!place || place.kind !== 'group') return say('그룹을 먼저 고르세요');
+    await editor.current?.flush();
+    const r = await api.newFromTemplate(tpl.path, place.path);
+    await reloadRows();
+    if (current) back.current.push(current.path);
+    setCurrent({ path: r.path, text: (await api.loadSheet(r.path)).text });
+    setDocInfo({ id: r.id, created: r.created, modified: r.modified });
+  };
+
+  const renameProject = async () => {
+    if (!project) return;
+    setProjPop(null);
+    const name = await ask('프로젝트 이름', project.name);
+    if (!name?.trim()) return;
+    await api.renameProject(project.path, name);
+    const t = await reloadTree();
+    setProject(t.projects.find((p) => p.path === project.path) ?? null);
+  };
+
+  const archiveProject = async (path: string, archived: boolean) => {
+    setProjPop(null);
+    await api.setProjectArchived(path, archived);
+    const t = await reloadTree();
+    if (archived && project?.path === path) {
+      setProject(null);
+      pick({ kind: 'group', path: t.inbox, name: '문서함' });
+      say('보관함으로 옮겼습니다 — 사이드바 프로젝트 아래 ‘보관함’에 있습니다');
+    } else if (!archived) say('보관함에서 꺼냈습니다');
+  };
+
   /** 링크 열기: 글방 안 시트·.md면 여기서, 아니면 브라우저 */
   const openLink = async (url: string) => {
     try {
@@ -475,14 +514,27 @@ export function App() {
     return () => off?.();
   }, []);
 
-  const doExport = async (format: 'md' | 'txt' | 'html', scope: 'sheet' | 'group') => {
+  const doExport = async (format: 'md' | 'txt' | 'html' | 'pdf' | 'docx' | 'epub', scope: 'sheet' | 'group') => {
     await editor.current?.flush();
     const paths = scope === 'sheet' && current ? [current.path] : rows.map((r) => r.path);
     if (!paths.length) return say('내보낼 시트가 없습니다');
-    const title = scope === 'sheet' ? (rows.find((r) => r.path === current?.path)?.title ?? '글') : (place?.name ?? '글');
-    const content = await api.exportSheets(paths, format, title);
-    if (await api.saveFileAs(content, `${title}.${format}`, format)) say('내보냈습니다');
-    setExportOpen(false);
+    const title = scope === 'sheet' ? (rows.find((r) => r.path === current?.path)?.title ?? '글') : (project && place?.path === project.main ? project.name : (place?.name ?? '글'));
+    try {
+      if (format === 'pdf') {
+        setExportOpen(false);
+        await api.printHtml(await api.exportSheets(paths, 'fragment', title));
+        return;
+      }
+      if (format === 'docx' || format === 'epub') {
+        if (await api.exportFile(paths, format, title)) say('내보냈습니다');
+      } else {
+        const content = await api.exportSheets(paths, format, title);
+        if (await api.saveFileAs(content, `${title}.${format}`, format)) say('내보냈습니다');
+      }
+      setExportOpen(false);
+    } catch (e) {
+      say(`내보내지 못했습니다: ${e}`);
+    }
   };
 
   const checkUpdate = async () => {
@@ -700,9 +752,9 @@ export function App() {
                   <button title="내보내기 (⇧⌘E)" onClick={() => setExportOpen(true)}>
                     <Ico name="share" />
                   </button>
-                  <Todo name="프로젝트 메뉴" onTodo={todo}>
-                    <span>⋯</span>
-                  </Todo>
+                  <button title="프로젝트 메뉴" onClick={() => setProjPop((x) => (x === 'menu' ? null : 'menu'))}>
+                    ⋯
+                  </button>
                 </div>
               </div>
               {projPop && (
@@ -728,6 +780,13 @@ export function App() {
                     </>
                   )}
                   {projPop === 'history' && <HistoryChart days={30} />}
+                  {projPop === 'menu' && (
+                    <div className="menu-list">
+                      <button onClick={() => void renameProject()}>이름 바꾸기…</button>
+                      <button onClick={() => (setProjPop(null), setExportOpen(true))}>내보내기…</button>
+                      <button onClick={() => void archiveProject(project.path, !project.archived)}>{project.archived ? '보관함에서 꺼내기' : '보관함으로 옮기기'}</button>
+                    </div>
+                  )}
                 </div>
               )}
               <button className={`row${place?.path === project.main ? ' sel' : ''}`} onClick={() => pick({ kind: 'group', path: project.main, name: project.name, deep: true })}>
@@ -742,12 +801,11 @@ export function App() {
                 <Ico name="doc" />
                 <span className="nm">추가자료</span>
               </button>
-              <Todo name="템플릿" onTodo={todo}>
-                <span className="row">
-                  <Ico name="folder" />
-                  <span className="nm">템플릿</span>
-                </span>
-              </Todo>
+              <button className={`row${place?.path === project.templates ? ' sel' : ''}`} title="새 시트를 이 글로 시작할 수 있습니다 ({{날짜}}는 오늘 날짜로)" onClick={() => pick({ kind: 'group', path: project.templates, name: '템플릿' })}>
+                <Ico name="folder" />
+                <span className="nm">템플릿</span>
+                {templates.length > 0 && <span className="count">{templates.length}</span>}
+              </button>
             </>
           ) : (
             <>
@@ -776,6 +834,31 @@ export function App() {
                     </button>
                   ))}
                 {!tree.projects.length && <p className="hint pad">＋ 로 책·논문 같은 프로젝트를 만드세요</p>}
+                {tree.projects.some((p) => p.archived) && (
+                  <>
+                    <button className="row sub" onClick={() => setShowArchived((x) => !x)}>
+                      <Ico name="folder" />
+                      <span className="nm">보관함 ({tree.projects.filter((p) => p.archived).length})</span>
+                      <span className="count">{showArchived ? '▾' : '▸'}</span>
+                    </button>
+                    {showArchived &&
+                      tree.projects
+                        .filter((p) => p.archived)
+                        .map((p) => (
+                          <div key={p.path} className="row-wrap">
+                            <button className="row dim" style={{ paddingLeft: 28 }} onClick={() => (setProject(p), pick({ kind: 'group', path: p.main, name: p.name, deep: true }))}>
+                              <Ico name="book" />
+                              <span className="nm">{p.name}</span>
+                            </button>
+                            <span className="row-acts" style={{ display: 'inline-flex' }}>
+                              <button title="보관함에서 꺼내기" onClick={() => void archiveProject(p.path, false)}>
+                                ↑
+                              </button>
+                            </span>
+                          </div>
+                        ))}
+                  </>
+                )}
               </Section>
               <Section
                 id="ext"
@@ -856,6 +939,22 @@ export function App() {
             <button className={`tb${filterOn ? ' on' : ''}`} title="그룹 안에서 찾기" onClick={() => setFilterOn((f) => !f)}>
               <Ico name="filter" />
             </button>
+            {project && templates.length > 0 && place?.kind === 'group' && place.path !== project.templates && (
+              <span className="tpl-wrap">
+                <button className="tb" title="템플릿으로 새 시트" onClick={() => setTplMenu((x) => !x)}>
+                  ⧉
+                </button>
+                {tplMenu && (
+                  <div className="menu-list pop">
+                    {templates.map((tp) => (
+                      <button key={tp.path} onClick={() => void newFromTemplate(tp)}>
+                        {tp.title || '제목 없는 템플릿'}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </span>
+            )}
             {place?.kind !== 'trash' && place?.kind !== 'filter' && (
               <button className="tb" title="새 시트 (⌘N)" onClick={() => void newSheet()}>
                 <Ico name="compose" />
@@ -1362,21 +1461,14 @@ export function App() {
             {(['sheet', 'group'] as const).map((scope) => (
               <div key={scope} className="export-row">
                 <b>{scope === 'sheet' ? '이 시트' : `‘${place?.name ?? ''}’ 전체`}</b>
-                {(['html', 'md', 'txt'] as const).map((f) => (
-                  <button key={f} disabled={scope === 'sheet' && !current} onClick={() => void doExport(f, scope)}>
-                    {f === 'html' ? 'HTML' : f === 'md' ? 'Markdown' : '텍스트'}
+                {(['pdf', 'docx', 'epub', 'html', 'md', 'txt'] as const).map((f) => (
+                  <button key={f} disabled={scope === 'sheet' && !current} title={f === 'pdf' ? '인쇄 창에서 ‘PDF로 저장’' : undefined} onClick={() => void doExport(f, scope)}>
+                    {({ pdf: 'PDF', docx: 'Word', epub: 'ePub', html: 'HTML', md: 'Markdown', txt: '텍스트' } as const)[f]}
                   </button>
                 ))}
               </div>
             ))}
-            <div className="export-row">
-              <b>책·문서 형식</b>
-              {['PDF', 'DOCX', 'ePub'].map((f) => (
-                <Todo key={f} name={`${f} 내보내기`} onTodo={todo}>
-                  <span className="todo-btn">{f}</span>
-                </Todo>
-              ))}
-            </div>
+            <p className="hint small">PDF는 인쇄 창이 열리면 왼쪽 아래 ‘PDF’ › ‘PDF로 저장’을 고르세요. Word(.docx)는 Pages·한글에서도 열립니다.</p>
           </div>
         </div>
       )}

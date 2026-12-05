@@ -1,0 +1,346 @@
+//! DOCX 내보내기 — Word·Pages·한글에서 열리는 문서. 제목·인용·목록·코드·하이라이트·링크·그림·각주를 살린다.
+//! 코멘트·지울 표시는 다른 형식과 같이 뺀다.
+
+use crate::{is_internal, split_image, unescape_path};
+use geulbang_markup::{parse_blocks, parse_inline, BlockKind, InlineKind};
+use std::io::{Cursor, Write};
+use zip::write::SimpleFileOptions;
+
+const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const REL_HYPERLINK: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+/// 본문 폭 최대 (A4, 여백 2.5cm 안쪽 ≈ 16cm)
+const MAX_CX: u64 = 5_760_000;
+
+fn x(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+#[derive(Default, Clone, Copy)]
+struct Look {
+    b: bool,
+    i: bool,
+    mark: bool,
+    code: bool,
+    link: bool,
+}
+
+#[derive(Default)]
+struct Doc {
+    body: String,
+    /// (id, 종류, 대상, 바깥 주소인가)
+    rels: Vec<(String, &'static str, String, bool)>,
+    media: Vec<(String, Vec<u8>)>,
+    notes: Vec<String>,
+    pics: u32,
+}
+
+impl Doc {
+    fn rel(&mut self, kind: &'static str, target: String, external: bool) -> String {
+        let id = format!("rId{}", self.rels.len() + 10);
+        self.rels.push((id.clone(), kind, target, external));
+        id
+    }
+
+    fn run(text: &str, l: Look) -> String {
+        if text.is_empty() {
+            return String::new();
+        }
+        let mut pr = String::new();
+        if l.link {
+            pr.push_str("<w:rStyle w:val=\"Hyperlink\"/>");
+        }
+        if l.code {
+            pr.push_str("<w:rFonts w:ascii=\"Menlo\" w:hAnsi=\"Menlo\"/><w:sz w:val=\"19\"/>");
+        }
+        if l.b {
+            pr.push_str("<w:b/>");
+        }
+        if l.i {
+            pr.push_str("<w:i/>");
+        }
+        if l.mark {
+            pr.push_str("<w:highlight w:val=\"yellow\"/>");
+        }
+        let pr = if pr.is_empty() {
+            String::new()
+        } else {
+            format!("<w:rPr>{pr}</w:rPr>")
+        };
+        format!(
+            "<w:r>{pr}<w:t xml:space=\"preserve\">{}</w:t></w:r>",
+            x(text)
+        )
+    }
+
+    /// 그림 넣기 (읽을 수 없으면 None)
+    fn picture(&mut self, path: &str, alt: &str) -> Option<String> {
+        let bytes = std::fs::read(path).ok()?;
+        let size = imagesize::blob_size(&bytes).ok()?;
+        let ext = match imagesize::image_type(&bytes).ok()? {
+            imagesize::ImageType::Png => "png",
+            imagesize::ImageType::Jpeg => "jpeg",
+            imagesize::ImageType::Gif => "gif",
+            imagesize::ImageType::Bmp => "bmp",
+            _ => return None,
+        };
+        self.pics += 1;
+        let n = self.pics;
+        let name = format!("image{n}.{ext}");
+        self.media.push((name.clone(), bytes));
+        let rid = self.rel(REL_IMAGE, format!("media/{name}"), false);
+        let (mut cx, mut cy) = (size.width as u64 * 9525, size.height as u64 * 9525);
+        if cx > MAX_CX {
+            cy = cy * MAX_CX / cx;
+            cx = MAX_CX;
+        }
+        Some(format!(
+            "<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{n}\" name=\"그림 {n}\" descr=\"{alt}\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"{n}\" name=\"{name}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
+            alt = x(alt)
+        ))
+    }
+
+    /// 한 줄의 글자 마크업 → 런들. `in_note`면 링크·각주·그림 없이 글만.
+    fn runs(&mut self, line: &str, l: Look, in_note: bool) -> String {
+        let mut out = String::new();
+        let mut pos = 0;
+        for m in parse_inline(line) {
+            out.push_str(&Self::run(&line[pos..m.start], l));
+            let text = &line[m.text_start..m.text_end];
+            let extra = m.extra.map(|(a, b)| &line[a..b]).unwrap_or("");
+            match m.kind {
+                InlineKind::Delete | InlineKind::Comment => {}
+                InlineKind::Raw | InlineKind::Math => out.push_str(&Self::run(text, l)),
+                InlineKind::Strong => {
+                    let r = self.runs(text, Look { b: true, ..l }, in_note);
+                    out.push_str(&r)
+                }
+                InlineKind::Emphasis => {
+                    let r = self.runs(text, Look { i: true, ..l }, in_note);
+                    out.push_str(&r)
+                }
+                InlineKind::Mark => {
+                    let r = self.runs(text, Look { mark: true, ..l }, in_note);
+                    out.push_str(&r)
+                }
+                InlineKind::Annotation => {
+                    let r = self.runs(text, l, in_note);
+                    out.push_str(&r)
+                }
+                InlineKind::Code => out.push_str(&Self::run(text, Look { code: true, ..l })),
+                InlineKind::Link
+                    if in_note
+                        || extra.is_empty()
+                        || !extra.contains(':')
+                        || is_internal(extra) =>
+                {
+                    let r = self.runs(text, l, in_note);
+                    out.push_str(&r)
+                }
+                InlineKind::Link => {
+                    let rid = self.rel(REL_HYPERLINK, extra.to_string(), true);
+                    let inner = self.runs(text, Look { link: true, ..l }, in_note);
+                    out.push_str(&format!(
+                        "<w:hyperlink r:id=\"{rid}\">{inner}</w:hyperlink>"
+                    ));
+                }
+                InlineKind::Image => {
+                    let (src, cap) = split_image(extra);
+                    let pic = if in_note {
+                        None
+                    } else {
+                        self.picture(&unescape_path(src), text)
+                    };
+                    match pic {
+                        Some(p) => {
+                            out.push_str(&p);
+                            if let Some(c) = cap {
+                                out.push_str("<w:r><w:br/></w:r>");
+                                out.push_str(&Self::run(c, Look { i: true, ..l }));
+                            }
+                        }
+                        None => out.push_str(&Self::run(&format!("[그림: {text}]"), l)),
+                    }
+                }
+                InlineKind::Footnote if in_note => {}
+                InlineKind::Footnote => {
+                    let inner = self.runs(text, Look::default(), true);
+                    self.notes.push(inner);
+                    let id = self.notes.len();
+                    out.push_str(&format!("<w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteReference w:id=\"{id}\"/></w:r>"));
+                }
+            }
+            pos = m.end;
+        }
+        out.push_str(&Self::run(&line[pos..], l));
+        out
+    }
+
+    fn para(&mut self, style: Option<&str>, extra_pr: &str, content: &str) {
+        let st = style
+            .map(|s| format!("<w:pStyle w:val=\"{s}\"/>"))
+            .unwrap_or_default();
+        self.body.push_str(&format!(
+            "<w:p><w:pPr>{st}{extra_pr}</w:pPr>{content}</w:p>"
+        ));
+    }
+}
+
+/// 시트들(순서대로) → .docx 바이트
+pub fn docx(sheets: &[&str], title: &str) -> Vec<u8> {
+    let src = sheets.join("\n\n");
+    let mut d = Doc::default();
+    for b in parse_blocks(&src) {
+        let body = &src[b.content_start..b.end];
+        match b.kind {
+            BlockKind::Empty
+            | BlockKind::CommentBlock
+            | BlockKind::CodeFence { .. }
+            | BlockKind::CodeFenceEnd
+            | BlockKind::Toc => {}
+            BlockKind::Paragraph => {
+                let r = d.runs(body, Look::default(), false);
+                d.para(None, "", &r)
+            }
+            BlockKind::Heading { level } => {
+                let r = d.runs(body, Look::default(), false);
+                d.para(Some(&format!("Heading{}", level.clamp(1, 6))), "", &r)
+            }
+            BlockKind::Quote => {
+                let r = d.runs(body, Look::default(), false);
+                d.para(Some("Quote"), "", &r)
+            }
+            BlockKind::ListItem { ordered, indent } => {
+                let mark = if ordered {
+                    src[b.start..b.content_start].trim().to_string()
+                } else {
+                    "•".to_string()
+                };
+                let left = 420 + u32::from(indent) * 210;
+                let r = d.runs(body, Look::default(), false);
+                let content = format!("{}{}", Doc::run(&format!("{mark}\t"), Look::default()), r);
+                d.para(
+                    Some("ListParagraph"),
+                    &format!("<w:tabs><w:tab w:val=\"left\" w:pos=\"{left}\"/></w:tabs><w:ind w:left=\"{left}\" w:hanging=\"300\"/>"),
+                    &content,
+                );
+            }
+            BlockKind::Divider => d.para(
+                None,
+                "<w:jc w:val=\"center\"/>",
+                &Doc::run("* * *", Look::default()),
+            ),
+            BlockKind::Code => d.para(
+                Some("Code"),
+                "",
+                &Doc::run(&src[b.start..b.end], Look::default()),
+            ),
+            BlockKind::RawBlock => d.para(None, "", &Doc::run(body, Look::default())),
+        }
+    }
+    pack(d, title)
+}
+
+fn pack(d: Doc, title: &str) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opt = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut put = |name: &str, data: &[u8]| {
+        zip.start_file(name, opt).expect("zip");
+        zip.write_all(data).expect("zip");
+    };
+    put("[Content_Types].xml", CONTENT_TYPES.as_bytes());
+    put("_rels/.rels", ROOT_RELS.as_bytes());
+    put(
+        "docProps/core.xml",
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title><dc:language>ko-KR</dc:language></cp:coreProperties>", x(title)).as_bytes(),
+    );
+    let mut rels = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes\" Target=\"footnotes.xml\"/>");
+    for (id, kind, target, ext) in &d.rels {
+        rels.push_str(&format!(
+            "<Relationship Id=\"{id}\" Type=\"{kind}\" Target=\"{}\"{}/>",
+            x(target),
+            if *ext { " TargetMode=\"External\"" } else { "" }
+        ));
+    }
+    rels.push_str("</Relationships>");
+    put("word/_rels/document.xml.rels", rels.as_bytes());
+    put(
+        "word/document.xml",
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><w:body>{}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1701\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"851\" w:footer=\"992\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>", d.body).as_bytes(),
+    );
+    let mut notes = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:footnotes xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>");
+    for (i, n) in d.notes.iter().enumerate() {
+        notes.push_str(&format!("<w:footnote w:id=\"{}\"><w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/></w:pPr><w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space=\"preserve\"> </w:t></w:r>{n}</w:p></w:footnote>", i + 1));
+    }
+    notes.push_str("</w:footnotes>");
+    put("word/footnotes.xml", notes.as_bytes());
+    put("word/styles.xml", STYLES.as_bytes());
+    for (name, bytes) in &d.media {
+        put(&format!("word/media/{name}"), bytes);
+    }
+    zip.finish().expect("zip").into_inner()
+}
+
+const CONTENT_TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="bmp" ContentType="image/bmp"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>"#;
+
+const ROOT_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>"#;
+
+const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:eastAsia="AppleMyungjo" w:cs="Georgia"/><w:sz w:val="22"/><w:lang w:val="ko-KR" w:eastAsia="ko-KR"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="480" w:after="240"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="40"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="360" w:after="200"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="280" w:after="160"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val="3"/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading5"><w:name w:val="heading 5"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val="4"/></w:pPr><w:rPr><w:b/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading6"><w:name w:val="heading 6"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val="5"/></w:pPr><w:rPr><w:b/><w:i/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:left="720" w:right="360"/><w:pBdr><w:left w:val="single" w:sz="12" w:space="12" w:color="CCCCCC"/></w:pBdr></w:pPr><w:rPr><w:color w:val="555555"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="60"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="276" w:lineRule="auto"/><w:shd w:val="clear" w:color="auto" w:fill="F5F5F5"/></w:pPr><w:rPr><w:rFonts w:ascii="Menlo" w:hAnsi="Menlo" w:eastAsia="D2Coding"/><w:sz w:val="19"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="18"/></w:rPr></w:style><w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style><w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="2F6F73"/><w:u w:val="single"/></w:rPr></w:style></w:styles>"#;
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::io::Read;
+
+    fn part(bytes: &[u8], name: &str) -> String {
+        let mut z = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut s = String::new();
+        z.by_name(name).unwrap().read_to_string(&mut s).unwrap();
+        s
+    }
+
+    #[test]
+    fn docx_parts() {
+        let t = tempfile_png();
+        let src = format!(
+            "# 1장 <바다>\n\n파도가 **친다** ::표시:: ||지울|| ++메모++^[출처 A]\n\n> 인용\n- 하나\n\n[링크](https://a.b) ![그림]({} \"캡션\")",
+            t.display()
+        );
+        let b = docx(&[&src], "책");
+        let doc = part(&b, "word/document.xml");
+        assert!(doc.contains("<w:pStyle w:val=\"Heading1\"/>"));
+        assert!(doc.contains("1장 &lt;바다&gt;"));
+        assert!(doc.contains("<w:b/>"));
+        assert!(doc.contains("<w:highlight w:val=\"yellow\"/>"));
+        assert!(!doc.contains("지울") && !doc.contains("메모"));
+        assert!(doc.contains("<w:footnoteReference w:id=\"1\"/>"));
+        assert!(doc.contains("<w:hyperlink r:id="));
+        assert!(doc.contains("<w:drawing>"));
+        assert!(part(&b, "word/footnotes.xml").contains("출처 A"));
+        assert!(part(&b, "word/_rels/document.xml.rels").contains("https://a.b"));
+        assert!(part(&b, "docProps/core.xml").contains("<dc:title>책</dc:title>"));
+        let mut z = zip::ZipArchive::new(Cursor::new(&b[..])).unwrap();
+        assert!(z.by_name("word/media/image1.png").is_ok());
+        std::fs::remove_file(t).ok();
+    }
+
+    /// 1×1 PNG
+    pub(crate) fn tempfile_png() -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("gb-test-{}.png", std::process::id()));
+        std::fs::write(&p, PNG_1X1).unwrap();
+        p
+    }
+
+    pub(crate) const PNG_1X1: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+}

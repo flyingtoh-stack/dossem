@@ -47,6 +47,8 @@ pub struct ProjectView {
     pub archived: bool,
     pub main: String,
     pub extras: String,
+    /// 템플릿 시트 폴더 (새 시트를 이 글로 시작)
+    pub templates: String,
     pub groups: Vec<TreeNode>,
 }
 
@@ -234,6 +236,7 @@ impl AppState {
                 archived: p.archived.is_some(),
                 main: s(&dir.join("main")),
                 extras: s(&dir.join("extras")),
+                templates: s(&dir.join("templates")),
                 groups: self.nodes(&dir.join("main"))?,
             });
         }
@@ -493,15 +496,27 @@ impl AppState {
             .collect())
     }
 
-    /// 내보내기: 시트 경로들(순서대로) → 글. 추가자료는 뺀다.
-    pub fn export(&self, paths: &[String], format: &str, title: &str) -> R<String> {
+    /// 내보낼 글들 (추가자료 빼고, 그림 경로는 절대 경로로)
+    fn export_texts(&self, paths: &[String]) -> R<Vec<String>> {
         let mut texts = Vec::new();
         for p in paths {
-            let (info, text) = self.lib.load_sheet(Path::new(p)).map_err(e)?;
-            if !info.material {
-                texts.push(text);
+            let doc = self.load(p)?;
+            if doc.info.material {
+                continue;
             }
+            let base = if crate::external::is_text_file(Path::new(p)) {
+                Path::new(p).parent().map(s).unwrap_or_default()
+            } else {
+                p.clone()
+            };
+            texts.push(geulbang_export::absolutize_images(&doc.text, &base));
         }
+        Ok(texts)
+    }
+
+    /// 내보내기: 시트 경로들(순서대로) → 글. 추가자료는 뺀다.
+    pub fn export(&self, paths: &[String], format: &str, title: &str) -> R<String> {
+        let texts = self.export_texts(paths)?;
         let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
         let f = match format {
             "md" => geulbang_export::Format::Markdown,
@@ -516,7 +531,21 @@ impl AppState {
         ))
     }
 
-    /// 다른 곳의 .md·.txt 파일을 문서함으로 가져오기
+    /// DOCX·ePub 파일로 내보내기
+    pub fn export_file(&self, paths: &[String], format: &str, title: &str, dest: &str) -> R<()> {
+        let texts = self.export_texts(paths)?;
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let bytes = match format {
+            "docx" => geulbang_export::docx(&refs, title),
+            "epub" => {
+                let id = geulbang_core::new_id();
+                geulbang_export::epub(&refs, title, &id, &now_rfc3339())
+            }
+            _ => return Err(format!("모르는 형식: {format}")),
+        };
+        geulbang_store::write_atomic(Path::new(dest), &bytes).map_err(e)
+    }
+
     pub fn import_file(&self, file: &Path) -> R<SheetRow> {
         let text = std::fs::read_to_string(file).map_err(e)?;
         let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");

@@ -5,6 +5,11 @@
 
 use geulbang_markup::{parse_blocks, parse_inline, BlockKind, InlineKind};
 
+mod docx;
+mod epub;
+pub use docx::docx;
+pub use epub::epub;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Markdown,
@@ -35,10 +40,57 @@ pub fn export(sheets: &[&str], format: Format, opt: &Options) -> String {
     }
 }
 
-const DEFAULT_CSS: &str = "body{max-width:40em;margin:3em auto;padding:0 1em;font:17px/1.8 'Noto Serif KR',serif;color:#222}h1,h2,h3{line-height:1.3}blockquote{margin-left:0;padding-left:1em;border-left:3px solid #ccc;color:#555}mark{background:#fff3a0}img{max-width:100%}figure{margin:1.5em 0}figcaption{font-size:.9em;color:#666;text-align:center}hr{border:0;border-top:1px solid #ccc;margin:2em 0}pre{background:#f5f5f5;padding:1em;overflow:auto}.footnotes{font-size:.9em;border-top:1px solid #ddd;margin-top:3em}";
+pub const DEFAULT_CSS: &str = "body{max-width:40em;margin:3em auto;padding:0 1em;font:17px/1.8 'Noto Serif KR',serif;color:#222}h1,h2,h3{line-height:1.3}blockquote{margin-left:0;padding-left:1em;border-left:3px solid #ccc;color:#555}mark{background:#fff3a0}img{max-width:100%}figure{margin:1.5em 0}figcaption{font-size:.9em;color:#666;text-align:center}hr{border:0;border-top:1px solid #ccc;margin:2em 0}pre{background:#f5f5f5;padding:1em;overflow:auto}.footnotes{font-size:.9em;border-top:1px solid #ddd;margin-top:3em}";
+
+/// 그림 경로를 절대 경로로 (`base` = 그 글이 있는 폴더). 웹 주소·절대 경로는 그대로.
+/// 여러 폴더의 글을 한 파일로 내보낼 때 그림을 찾을 수 있게 한다.
+pub fn absolutize_images(text: &str, base: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let mut pos = 0;
+        for m in parse_inline(line) {
+            if m.kind != InlineKind::Image {
+                continue;
+            }
+            let Some((a, b)) = m.extra else { continue };
+            let (src, _) = split_image(&line[a..b]);
+            if src.is_empty()
+                || src.starts_with('/')
+                || src.contains("://")
+                || src.starts_with("data:")
+            {
+                continue;
+            }
+            let start = a + line[a..b].find(src).unwrap_or(0);
+            out.push_str(&line[pos..start]);
+            out.push_str(base.trim_end_matches('/'));
+            out.push('/');
+            out.push_str(&unescape_path(src));
+            pos = start + src.len();
+        }
+        out.push_str(&line[pos..]);
+    }
+    out
+}
+
+/// 글방 안 링크(시트끼리) — 내보낸 파일에서는 글만 남긴다
+pub(crate) fn is_internal(url: &str) -> bool {
+    url.starts_with("geulbang://")
+}
+
+/// Markdown 경로의 %20 같은 것 풀기 (흔한 것만)
+pub(crate) fn unescape_path(p: &str) -> String {
+    p.replace("%20", " ")
+        .replace("%28", "(")
+        .replace("%29", ")")
+        .replace("%25", "%")
+}
 
 /// 이미지 덧붙임 `경로 "캡션"` 나누기
-fn split_image(extra: &str) -> (&str, Option<&str>) {
+pub(crate) fn split_image(extra: &str) -> (&str, Option<&str>) {
     let extra = extra.trim();
     if let Some(q) = extra.find(" \"") {
         if extra.ends_with('"') {
@@ -72,6 +124,9 @@ fn inline_plain(line: &str, md: bool, notes: &mut Vec<String>) -> String {
             }
             InlineKind::Code if md => out.push_str(&format!("`{text}`")),
             InlineKind::Math if md => out.push_str(&format!("${text}$")),
+            InlineKind::Link if extra.is_some_and(is_internal) => {
+                out.push_str(&inline_plain(text, md, notes))
+            }
             InlineKind::Link if md => out.push_str(&format!(
                 "[{}]({})",
                 inline_plain(text, md, notes),
@@ -186,7 +241,7 @@ fn squeeze_blank(s: &str) -> String {
 
 // ---------- HTML ----------
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -212,6 +267,9 @@ fn inline_html(line: &str, notes: &mut Vec<String>) -> String {
             InlineKind::Code => out.push_str(&format!("<code>{}</code>", esc(text))),
             InlineKind::Math => {
                 out.push_str(&format!("<span class=\"math\">\\({}\\)</span>", esc(text)))
+            }
+            InlineKind::Link if extra.is_some_and(is_internal) => {
+                out.push_str(&inline_html(text, notes))
             }
             InlineKind::Link => out.push_str(&format!(
                 "<a href=\"{}\">{}</a>",
@@ -243,7 +301,7 @@ fn inline_html(line: &str, notes: &mut Vec<String>) -> String {
     out
 }
 
-fn to_html(src: &str) -> String {
+pub(crate) fn to_html(src: &str) -> String {
     let mut out = String::new();
     let mut notes = Vec::new();
     // 목록 중첩: (번호 목록인가, 들여쓰기) 쌓기
@@ -381,6 +439,27 @@ mod tests {
             title: "제목",
             css: None,
         }
+    }
+
+    #[test]
+    fn internal_links_become_text() {
+        let s = "[가로](geulbang://sheet/abc) [밖](https://x.y)";
+        let h = export(&[s], Format::Html, &opt());
+        assert!(!h.contains("geulbang://") && h.contains("가로") && h.contains("https://x.y"));
+        let m = export(&[s], Format::Markdown, &opt());
+        assert!(m.starts_with("가로 [밖](https://x.y)"));
+    }
+
+    #[test]
+    fn image_paths_absolute() {
+        let s = absolutize_images(
+            "![a](media/x%20y.png \"캡\") ![b](/abs.png) ![c](https://w/z.png)\n둘",
+            "/lib/s.gbsheet",
+        );
+        assert_eq!(
+            s,
+            "![a](/lib/s.gbsheet/media/x y.png \"캡\") ![b](/abs.png) ![c](https://w/z.png)\n둘"
+        );
     }
 
     #[test]

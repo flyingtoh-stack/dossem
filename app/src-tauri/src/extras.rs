@@ -421,10 +421,46 @@ impl AppState {
     pub fn set_project_goal(&self, project: &str, goal: Option<Goal>) -> R<ProjectStats> {
         let mut info = self.project_info(project)?;
         info.goal = goal;
-        let json = serde_json::to_string_pretty(&info).map_err(e)?;
-        geulbang_store::write_atomic(&Path::new(project).join("project.json"), json.as_bytes())
-            .map_err(e)?;
+        self.write_project(project, &info)?;
         self.project_stats(project)
+    }
+
+    fn write_project(&self, project: &str, info: &ProjectInfo) -> R<()> {
+        let json = serde_json::to_string_pretty(info).map_err(e)?;
+        geulbang_store::write_atomic(&Path::new(project).join("project.json"), json.as_bytes())
+            .map_err(e)
+    }
+
+    pub fn rename_project(&self, project: &str, name: &str) -> R<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("이름이 비었습니다".into());
+        }
+        let mut info = self.project_info(project)?;
+        info.name = name.into();
+        self.write_project(project, &info)
+    }
+
+    /// 보관함으로 옮기기 / 꺼내기 (글은 그대로, 사이드바에서만 따로)
+    pub fn set_project_archived(&self, project: &str, archived: bool) -> R<()> {
+        let mut info = self.project_info(project)?;
+        info.archived = archived.then(now_rfc3339);
+        self.write_project(project, &info)
+    }
+
+    /// 프로젝트 템플릿 목록
+    pub fn templates(&self, project: &str) -> R<Vec<crate::ops::SheetRow>> {
+        let dir = Path::new(project).join("templates");
+        std::fs::create_dir_all(&dir).map_err(e)?;
+        self.sheets(&s(&dir), false)
+    }
+
+    /// 템플릿 글로 새 시트 (그룹 맨 위)
+    pub fn new_from_template(&self, template: &str, group: &str) -> R<crate::ops::SheetRow> {
+        let (_, text) = self.lib.load_sheet(Path::new(template)).map_err(e)?;
+        let today = today();
+        let text = text.replace("{{날짜}}", &today).replace("{{date}}", &today);
+        self.new_sheet(group, &text)
     }
 
     /// 최근 `days`일 쓰기 기록 (오늘 포함, 오래된 날부터)
@@ -586,7 +622,24 @@ mod tests {
             deadline: None,
             days: vec![],
         };
+        // 템플릿 → 새 시트, 이름 바꾸기·보관
+        let tpl_dir = s(&Path::new(&p).join("templates"));
+        assert!(st.templates(&p).unwrap().is_empty());
+        let tpl = st.new_sheet(&tpl_dir, "# 장 제목\n\n{{날짜}} 씀").unwrap();
+        assert_eq!(st.templates(&p).unwrap().len(), 1);
+        let made = st.new_from_template(&tpl.path, &main).unwrap();
+        let made_text = st.load(&made.path).unwrap().text;
+        assert_eq!(made_text, format!("# 장 제목\n\n{} 씀", today()));
+        st.rename_project(&p, "새 이름").unwrap();
+        st.set_project_archived(&p, true).unwrap();
+        let tree = st.tree().unwrap();
+        let pv = tree.projects.iter().find(|x| x.path == p).unwrap();
+        assert_eq!(pv.name, "새 이름");
+        assert!(pv.archived);
+        st.set_project_archived(&p, false).unwrap();
+        // 본문 통계에는 템플릿이 들지 않음 (main 밖)
         let ps = st.set_project_goal(&p, Some(goal)).unwrap();
+        assert_eq!(ps.sheets, 2);
         assert!(ps.goal.is_some());
         let h = st.writing_history(7).unwrap();
         assert_eq!(h.len(), 7);
