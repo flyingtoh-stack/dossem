@@ -518,3 +518,23 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none 
 .drop-into { outline: 2px solid var(--accent, #c5a020); outline-offset: -2px; border-radius: 6px; background: color-mix(in srgb, var(--accent, #c5a020) 14%, transparent) !important; }
 .drop-before { box-shadow: inset 0 2px 0 var(--accent, #c5a020) !important; }
 .drop-after { box-shadow: inset 0 -2px 0 var(--accent, #c5a020) !important; }
+
+/* 나눈 편집 화면 */
+.ed-row { flex: 1; min-height: 0; display: flex; }
+.ed-row > .editor-host { flex: 1; min-width: 0; }
+.ed-side { flex: 1; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); }
+.ed-side > .editor-host { flex: 1; min-height: 0; }
+.side-head { display: flex; align-items: center; gap: 4px; padding: 6px 10px 6px 16px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.side-head .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.side-head button { border: 0; background: none; color: var(--muted); font-size: 14px; width: 26px; height: 24px; border-radius: 6px; cursor: pointer; }
+.side-head button:hover { background: var(--accent-soft); color: var(--accent); }
+
+/* 붙여 보기 */
+.glue { flex: 1; min-height: 0; overflow-y: auto; padding: 2vh 0 35vh; }
+.glue-head { max-width: var(--line-width); margin: 0 auto 10px; padding: 0 28px; font-size: 11px; color: var(--muted); letter-spacing: 0.04em; }
+.glue .editor-host { flex: none; }
+.glue .editor-host .cm-editor { height: auto; }
+.glue .editor-host .cm-scroller { padding-top: 0; padding-bottom: 0; overflow: visible; }
+.glue .editor-host .cm-content { min-height: 0; }
+.glue-sep { max-width: var(--line-width); margin: 22px auto; border-top: 1px dashed var(--line); }
+.edit.split .counter-top { right: calc(50% + 12px); }

@@ -45,7 +45,7 @@ interface Props {
   onPasteImage?(file: File): Promise<string | null>;
   /** 열 때 에디터로 초점을 옮길지 (목록에서 고를 때는 목록에 둠) */
   focusOnOpen?(): boolean;
-  handle: Ref<EditorHandle>;
+  handle?: Ref<EditorHandle>;
 }
 
 const tableLine = (s: string) => {

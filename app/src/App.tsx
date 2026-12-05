@@ -65,6 +65,9 @@ type Place =
   | { kind: "external"; path: string; name: string; deep?: boolean }
   | { kind: "filter"; path: string; name: string };
 
+/** 새 창에서 연 시트 (없으면 주 창) */
+const SOLO = new URLSearchParams(location.search).get("sheet");
+
 const PREFS_KEY = "gb.prefs.v1";
 interface Prefs extends EditorPrefs {
   fontSize: number;
@@ -167,7 +170,7 @@ export function App() {
   const [current, setCurrent] = useState<{ path: string; text: string } | null>(
     null,
   );
-  const [panes, setPanes] = useState<Panes>(3);
+  const [panes, setPanes] = useState<Panes>(SOLO ? 1 : 3);
   const [dash, setDash] = useState(false);
   const [dashTab, setDashTab] = useState<
     "overview" | "progress" | "outline" | "media" | "notes"
@@ -345,6 +348,17 @@ export function App() {
   const back = useRef<string[]>([]);
   const fwd = useRef<string[]>([]);
   const editor = useRef<EditorHandle>(null);
+  /** 나눈 편집 화면 (오른쪽) */
+  const [side, setSide] = useState<{ path: string; text: string } | null>(null);
+  const sideEditor = useRef<EditorHandle>(null);
+  /** 붙여 보기: 여러 시트를 한 화면에 */
+  const [glueDocs, setGlueDocs] = useState<{ path: string; text: string }[]>([]);
+  const glueRefs = useRef(new Map<string, EditorHandle | null>());
+  const flushAll = async () => {
+    await editor.current?.flush();
+    await sideEditor.current?.flush();
+    await Promise.all([...glueRefs.current.values()].map((h) => h?.flush()));
+  };
 
   const say = (m: string) => {
     setToast(m);
@@ -448,6 +462,25 @@ export function App() {
       setPlace({ kind: "group", path: t.inbox, name: "문서함" }),
     );
     void api.appVersion().then(setVersion);
+    if (SOLO) {
+      // 새 창: 그 시트 하나만
+      void api
+        .loadSheet(SOLO)
+        .then((d) => setCurrent({ path: d.path, text: d.text }))
+        .catch((e) => setNotice(`시트를 열 수 없습니다: ${e}`));
+      return;
+    }
+    // 나눈 편집 화면 되살리기
+    try {
+      const sp = localStorage.getItem("gb.side");
+      if (sp)
+        void api
+          .loadSheet(sp)
+          .then((d) => setSide({ path: d.path, text: d.text }))
+          .catch(() => localStorage.removeItem("gb.side"));
+    } catch {
+      /* 저장소 못 씀 */
+    }
     void api.runningReadonly().then((ro) => {
       if (ro)
         setNotice(
@@ -466,7 +499,8 @@ export function App() {
   }, [reloadRows]);
 
   const open = async (path: string, fromHistory = false) => {
-    await editor.current?.flush();
+    await flushAll();
+    if (side?.path === path) closeSide();
     const d = await api.loadSheet(path);
     if (!fromHistory && current && current.path !== path) {
       back.current.push(current.path);
@@ -478,6 +512,66 @@ export function App() {
       created: d.info.created,
       modified: d.info.modified,
     });
+  };
+
+  /** 옆에 열기 (나눈 편집 화면) */
+  const openSide = async (path: string) => {
+    if (current?.path === path) return say("이미 왼쪽 편집 화면에 열려 있습니다");
+    await flushAll();
+    try {
+      const d = await api.loadSheet(path);
+      setSide({ path: d.path, text: d.text });
+      try {
+        localStorage.setItem("gb.side", d.path);
+      } catch {
+        /* 저장소 못 씀 */
+      }
+    } catch (e) {
+      say(`열 수 없습니다: ${e}`);
+    }
+  };
+  function closeSide() {
+    setSide(null);
+    try {
+      localStorage.removeItem("gb.side");
+    } catch {
+      /* 저장소 못 씀 */
+    }
+  }
+  /** 왼쪽·오른쪽 바꾸기 */
+  const swapSide = async () => {
+    if (!side || !current) return;
+    await flushAll();
+    const left = current.path;
+    const right = side.path;
+    const [l, r] = await Promise.all([api.loadSheet(right), api.loadSheet(left)]);
+    setCurrent({ path: l.path, text: l.text });
+    setDocInfo({ id: l.info.id, created: l.info.created, modified: l.info.modified });
+    setSide({ path: r.path, text: r.text });
+    try {
+      localStorage.setItem("gb.side", r.path);
+    } catch {
+      /* 저장소 못 씀 */
+    }
+  };
+
+  /** 새 창에서 열기 */
+  const openWindow = async (path: string) => {
+    await flushAll();
+    const url = `index.html?sheet=${encodeURIComponent(path)}`;
+    if (!inTauri) return void window.open(url, "_blank");
+    const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+    const w = new WebviewWindow(`sheet-${Date.now()}`, {
+      url,
+      title: rows.find((r) => r.path === path)?.title || "글방 v2",
+      width: 860,
+      height: 780,
+      minWidth: 420,
+      minHeight: 360,
+      titleBarStyle: "overlay",
+      hiddenTitle: true,
+    });
+    void w.once("tauri://error", (e) => say(`새 창을 열지 못했습니다: ${JSON.stringify(e.payload)}`));
   };
 
   const goBack = () => {
@@ -513,7 +607,7 @@ export function App() {
   const openExtRef = useRef(openExternalFile);
   openExtRef.current = openExternalFile;
   useEffect(() => {
-    if (!inTauri) return;
+    if (!inTauri || SOLO) return;
     let off: (() => void) | undefined;
     // Finder에서 연 파일: 앱이 켜지면서 온 것도 놓치지 않게 ‘가져가기’로 받는다
     const take = async () => {
@@ -1212,6 +1306,35 @@ export function App() {
     place?.kind === "group" && !place.deep && !place.multi
       ? place.path
       : path.slice(0, path.lastIndexOf("/"));
+
+  /** 붙여 보기: 고른 시트(목록 순서) */
+  const glueKey = picked.length > 1 && place?.kind !== "trash" ? visibleRows.filter((r) => picked.includes(r.path)).map((r) => r.path).join("\n") : "";
+  useEffect(() => {
+    let off = false;
+    void (async () => {
+      if (!glueKey) {
+        if (!glueRefs.current.size) return;
+        // 붙여 보기를 끝낼 때: 남은 저장 → 지금 시트를 다시 읽어 옴
+        await Promise.all([...glueRefs.current.values()].map((h) => h?.flush()));
+        if (off) return;
+        glueRefs.current.clear();
+        setGlueDocs([]);
+        if (current) {
+          const d = await api.loadSheet(current.path).catch(() => null);
+          if (d && !off) setCurrent({ path: d.path, text: d.text });
+        }
+        return;
+      }
+      await editor.current?.flush();
+      await Promise.all([...glueRefs.current.values()].map((h) => h?.flush()));
+      const ds = await Promise.all(glueKey.split("\n").map((p) => api.loadSheet(p)));
+      if (!off) setGlueDocs(ds.map((d) => ({ path: d.path, text: d.text })));
+    })();
+    return () => {
+      off = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [glueKey]);
 
   const setSortMode = (m: "manual" | "modified" | "created" | "title") => {
     if (!place) return;
@@ -2179,6 +2302,7 @@ export function App() {
                 }}
                 onClick={(e) => {
                   if (dragJustEnded()) return;
+                  if (e.altKey) return void openSide(r.path);
                   if (e.metaKey || e.ctrlKey || e.shiftKey) {
                     const base = picked.length
                       ? picked
@@ -2245,7 +2369,7 @@ export function App() {
         </section>
       )}
 
-      <main className="edit">
+      <main className={`edit${side && current && glueDocs.length < 2 ? " split" : ""}`}>
         {!hideUI && (
           <div
             className={`toolbar${typing && prefs.autoHideToolbar ? " fade" : ""}`}
@@ -2353,7 +2477,33 @@ export function App() {
             )}
           </div>
         )}
-        {current ? (
+        {glueDocs.length > 1 ? (
+          <div className="glue" aria-label="붙여 보기">
+            <div className="glue-head">
+              붙여 보기 · 시트 {glueDocs.length}개
+            </div>
+            {glueDocs.map((d, i) => (
+              <div key={d.path} className="glue-part">
+                {i > 0 && <div className="glue-sep" />}
+                <Editor
+                  path={d.path}
+                  text={d.text}
+                  prefs={prefs}
+                  onSave={save}
+                  onStats={() => {}}
+                  onCursor={() => {}}
+                  imageSrc={imageSrc}
+                  onOpenUrl={(u) => void openLink(u)}
+                  onPasteImage={pasteImage}
+                  focusOnOpen={() => false}
+                  handle={(h) => {
+                    if (h) glueRefs.current.set(d.path, h);
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        ) : current ? (
           <>
             {stats && !hideUI && (
               <button
@@ -2375,6 +2525,7 @@ export function App() {
               </button>
             )}
             {isFile && <div className="file-bar">📄 {current.path}</div>}
+            <div className="ed-row">
             <Editor
               key={current.path}
               path={current.path}
@@ -2400,6 +2551,34 @@ export function App() {
               onTyping={() => setTyping(true)}
               handle={editor}
             />
+            {side && (
+              <div className="ed-side">
+                <div className="side-head">
+                  <span className="nm">{rows.find((r) => r.path === side.path)?.title || side.text.split("\n")[0].replace(/^#+\s*/, "") || "(빈 시트)"}</span>
+                  <button title="왼쪽과 바꾸기" onClick={() => void swapSide()}>
+                    ⇄
+                  </button>
+                  <button title="나눈 화면 닫기" onClick={() => void sideEditor.current?.flush().then(closeSide)}>
+                    ✕
+                  </button>
+                </div>
+                <Editor
+                  key={`side:${side.path}`}
+                  path={side.path}
+                  text={side.text}
+                  prefs={prefs}
+                  onSave={save}
+                  onStats={() => {}}
+                  onCursor={() => {}}
+                  imageSrc={imageSrc}
+                  onOpenUrl={(u) => void openLink(u)}
+                  onPasteImage={pasteImage}
+                  focusOnOpen={() => false}
+                  handle={sideEditor}
+                />
+              </div>
+            )}
+            </div>
             {hasSel && !hideUI && (
               <div
                 className="markup-bar"
@@ -3283,6 +3462,8 @@ export function App() {
               return (
                 <>
                   <button onClick={go(() => open(r.path))}>열기</button>
+                  <button onClick={go(() => openSide(r.path))}>옆에 열기 (⌥클릭)</button>
+                  <button onClick={go(() => openWindow(r.path))}>새 창에서 열기</button>
                   <button onClick={go(() => duplicateSheet(r.path))}>
                     복제
                   </button>
