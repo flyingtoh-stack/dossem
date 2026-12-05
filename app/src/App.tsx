@@ -134,11 +134,14 @@ export function App() {
   const [tplMenu, setTplMenu] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [goalOpen, setGoalOpen] = useState(false);
+  const [ctx, setCtx] = useState<null | { x: number; y: number; row: SheetRow }>(null);
   const [groupDlg, setGroupDlg] = useState<null | { mode: 'new'; parent: string; draft: GroupDraft } | { mode: 'edit'; path: string; draft: GroupDraft }>(null);
   const [notice, setNotice] = useState('');
   const [undo, setUndo] = useState<{ paths: string[]; label: string } | null>(null);
   const undoTimer = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const libRef = useRef<HTMLElement>(null);
   // 목록에서 고른 시트는 열어도 초점을 목록에 둔다 (⌫로 지우기·↑↓로 옮기기)
   const listFocusOpen = useRef(false);
   const [sysFonts, setSysFonts] = useState<{ label: string; family: string }[] | null>(null);
@@ -296,7 +299,18 @@ export function App() {
   useEffect(() => {
     if (!inTauri) return;
     let off: (() => void) | undefined;
-    void import('@tauri-apps/api/event').then(({ listen }) => listen<string>('file-opened', (e) => void openExtRef.current(e.payload)).then((f) => (off = f)));
+    // Finder에서 연 파일: 앱이 켜지면서 온 것도 놓치지 않게 ‘가져가기’로 받는다
+    const take = async () => {
+      const files = await api.takeOpenedFiles().catch(() => [] as string[]);
+      const last = files[files.length - 1];
+      if (last) await openExtRef.current(last);
+    };
+    void import('@tauri-apps/api/event').then(({ listen }) =>
+      listen('file-opened', () => void take()).then((f) => {
+        off = f;
+        void take();
+      }),
+    );
     return () => off?.();
   }, []);
 
@@ -478,6 +492,9 @@ export function App() {
         listFocusOpen.current = true;
         void open(n);
       }
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      libRef.current?.focus();
     } else if (e.key === 'Enter' || e.key === 'ArrowRight') {
       e.preventDefault();
       editor.current?.focus();
@@ -891,7 +908,33 @@ export function App() {
       <div className="titlebar" data-tauri-drag-region />
 
       {showLib && tree && (
-        <aside className="lib" aria-label="라이브러리">
+        <aside
+          className="lib"
+          aria-label="라이브러리"
+          ref={libRef}
+          tabIndex={-1}
+          onMouseDown={(e) => {
+            if (!(e.target as HTMLElement).closest('input,select,textarea')) requestAnimationFrame(() => libRef.current?.focus());
+          }}
+          onKeyDown={(e) => {
+            // ↑↓: 파란 블록(고른 줄)을 위아래로, ⏎·→: 시트 목록으로
+            if (e.target !== e.currentTarget) return;
+            const rows = [...(libRef.current?.querySelectorAll<HTMLButtonElement>('button.row') ?? [])].filter((b) => !b.closest('.todo'));
+            const at = rows.findIndex((b) => b.classList.contains('sel'));
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              const n = rows[Math.min(rows.length - 1, Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1)))];
+              if (n && n !== rows[at]) {
+                n.click();
+                n.scrollIntoView({ block: 'nearest' });
+                requestAnimationFrame(() => libRef.current?.focus());
+              }
+            } else if (e.key === 'Enter' || e.key === 'ArrowRight') {
+              e.preventDefault();
+              listRef.current?.focus();
+            }
+          }}
+        >
           <div className="lib-top" data-tauri-drag-region>
             {project && (
               <button className="cbtn" title="라이브러리로" onClick={() => (setProject(null), pick({ kind: 'group', path: tree.inbox, name: '문서함' }))}>
@@ -1169,6 +1212,10 @@ export function App() {
                   listFocusOpen.current = true;
                   void open(r.path);
                 }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setCtx({ x: e.clientX, y: e.clientY, row: r });
+                }}
               >
                 <b>{r.title || '(빈 시트)'}</b>
                 {r.preview && <span className="pv">{r.preview}</span>}
@@ -1245,9 +1292,11 @@ export function App() {
                 <Ico name="publish" />
               </button>
             </span>
-            <button className={`tbtn${dash ? ' on' : ''}`} title="대시보드 (⌘4)" onClick={() => setDash((d) => !d)}>
-              <Ico name="panel" />
-            </button>
+            {!showDash && (
+              <button className="tbtn" title="대시보드 (⌘4)" onClick={() => setDash(true)}>
+                <Ico name="panel" />
+              </button>
+            )}
           </div>
         )}
         {current ? (
@@ -1314,24 +1363,43 @@ export function App() {
 
       {showDash && current && (
         <aside className="dash" aria-label="대시보드">
-          <div className="dash-tabs" data-tauri-drag-region>
+          <div className="dash-top" data-tauri-drag-region>
+            <span className="grow" data-tauri-drag-region />
+            <button className="cbtn on" title="대시보드 닫기 (⌘4)" onClick={() => setDash(false)}>
+              <Ico name="panel" />
+            </button>
+          </div>
+          <div className="dash-tabs">
             {(
               [
-                ['overview', '▦', '개요'],
-                ['progress', '↗', '진행'],
-                ['outline', '☰', '아웃라인'],
-                ['media', '▣', '미디어'],
-                ['notes', '✎', '주석'],
+                ['overview', 'grid', '개요'],
+                ['progress', 'linechart', '진행·쓰기 기록'],
+                ['outline', 'listicon', '아웃라인·링크·각주·책갈피·표'],
+                ['media', 'images', '미디어·첨부파일'],
+                ['notes', 'comment', '주석·코멘트·노트'],
               ] as const
             ).map(([id, ic, label]) => (
               <button key={id} className={dashTab === id ? 'on' : ''} title={label} onClick={() => setDashTab(id)}>
-                {ic}
+                <Ico name={ic} size={19} />
               </button>
             ))}
+            <span className="grow" />
+            <button className={dashMenu ? 'on' : ''} title="보일 항목 고르기" onClick={() => setDashMenu((m) => !m)}>
+              <Ico name="sliders" size={19} />
+            </button>
           </div>
           <div className="dash-body">
             {(dashTab === 'overview' || dashTab === 'progress') && prefs.dashParts.progress && (
-              <DashSection title="진행상황">
+              <DashSection
+                title="진행상황"
+                action={
+                  !isFile && (
+                    <button className={`dsec-act${goalOpen || goalView ? ' on' : ''}`} title="목표 정하기" onClick={() => setGoalOpen((o) => !o)}>
+                      <Ico name="target" size={17} />
+                    </button>
+                  )
+                }
+              >
                 {stats && (
                   <dl className="stats">
                     <dt>글자</dt>
@@ -1342,7 +1410,7 @@ export function App() {
                         <dd>{stats.charsNoSpace.toLocaleString()}</dd>
                       </>
                     )}
-                    <dt>어절</dt>
+                    <dt>단어 수</dt>
                     <dd>{stats.words.toLocaleString()}</dd>
                     {dashTab === 'progress' && (
                       <>
@@ -1358,8 +1426,10 @@ export function App() {
                     <dd>{mmss(stats.readingSeconds)}</dd>
                   </dl>
                 )}
-                {!isFile && (
+                {!isFile && (goalView || goalOpen) && (
                   <GoalBox
+                    startEdit={!goalView}
+                    onClose={() => setGoalOpen(false)}
                     view={goalView}
                     onSet={async (g) => {
                       await api.setGoal(current.path, g);
@@ -1387,16 +1457,23 @@ export function App() {
               </DashSection>
             )}
             {dashTab === 'overview' && prefs.dashParts.keywords && !isFile && (
-              <DashSection title="키워드">
+              <DashSection
+                title="키워드"
+                action={
+                  <button className="dsec-act" title="키워드 추가" onClick={() => document.querySelector<HTMLInputElement>('.keywords input')?.focus()}>
+                    <Ico name="plusc" size={17} />
+                  </button>
+                }
+              >
                 <KeywordBox row={currentRow} onChange={(r) => setRows((rs) => rs.map((x) => (x.path === r.path ? r : x)))} />
               </DashSection>
             )}
             {(dashTab === 'overview' || dashTab === 'outline') && prefs.dashParts.outline && (
               <DashSection title="개요">
                 <ul className="outline">
-                  {items.headings.map((h) => (
-                    <li key={h.at} className={`lv${h.level}`} onClick={() => editor.current?.goto(h.at)}>
-                      ○ {h.text || '제목'}
+                  {items.headings.map((h, i) => (
+                    <li key={h.at} className={`lv${h.level}${cursor >= h.at - h.level - 1 && (i === items.headings.length - 1 || cursor < items.headings[i + 1].at - items.headings[i + 1].level - 1) ? ' cur' : ''}`} onClick={() => editor.current?.goto(h.at)}>
+                      <span className="oc">○</span> {h.text || '제목'}
                     </li>
                   ))}
                   {!items.headings.length && <li className="empty small">제목(#)이 없습니다</li>}
@@ -1420,6 +1497,12 @@ export function App() {
                     <BookmarksBox path={current.path} x={extras} setX={setExtras} line={() => editor.current?.currentLine() ?? ''} text={() => editor.current?.text() ?? docText} onGo={(a) => editor.current?.goto(a)} />
                   </DashSection>
                 )}
+                <DashSection title="유입 링크">
+                  <BacklinksBox path={current.path} onOpen={(p) => void open(p)} />
+                  <button className="link" onClick={() => void copyLink()}>
+                    이 글 링크 복사
+                  </button>
+                </DashSection>
                 <DashSection title="표">
                   <ItemList items={items.tables} onGo={(a) => editor.current?.goto(a)} empty="표 없음" />
                   <button className="link" onClick={() => editor.current?.insert(TABLE_TEMPLATE)}>
@@ -1437,6 +1520,11 @@ export function App() {
                 <p className="hint small">그림을 복사해 본문에 붙여 넣거나(⌘V) 창에 끌어 놓아도 됩니다</p>
               </DashSection>
             )}
+            {dashTab === 'media' && extras && (
+              <DashSection title="첨부파일">
+                <AttachBox path={current.path} x={extras} setX={setExtras} say={say} />
+              </DashSection>
+            )}
             {(dashTab === 'notes' || (dashTab === 'overview' && prefs.dashParts.annotations && items.notes.length > 0)) && (
               <DashSection title="주석·코멘트">
                 <ItemList items={[...items.notes, ...items.commentBlocks].sort((a, b) => a.at - b.at)} onGo={(a) => editor.current?.goto(a)} empty="코멘트(++)·주석·표시 글이 없습니다" />
@@ -1447,22 +1535,7 @@ export function App() {
                 <NotesBox path={current.path} x={extras} setX={setExtras} />
               </DashSection>
             )}
-            {dashTab === 'overview' && (
-              <>
-                <DashSection title="유입 링크">
-                  <BacklinksBox path={current.path} onOpen={(p) => void open(p)} />
-                  <button className="link" onClick={() => void copyLink()}>
-                    이 글 링크 복사
-                  </button>
-                </DashSection>
-                {extras && (
-                  <DashSection title="첨부파일">
-                    <AttachBox path={current.path} x={extras} setX={setExtras} say={say} />
-                  </DashSection>
-                )}
-              </>
-            )}
-            {!isFile && (
+            {dashTab === 'progress' && !isFile && (
               <DashSection title="시트">
                 <div className="flags">
                   <label>
@@ -1472,25 +1545,11 @@ export function App() {
                     <input type="checkbox" checked={!!currentRow?.material} onChange={() => void toggleFlag('material')} /> 추가자료 (통계·내보내기 제외)
                   </label>
                 </div>
-                <button className="link" onClick={() => void splitHere()}>
-                  커서 자리에서 나누기
-                </button>
+                <p className="hint small">시트 목록에서 오른쪽 클릭하면 즐겨찾기·나누기·링크 복사·휴지통 메뉴가 나옵니다.</p>
               </DashSection>
             )}
-            {isFile && (
-              <DashSection title="파일">
-                <button className="link" onClick={() => void api.importToInbox(current.path).then(() => say('문서함으로 복사해 가져왔습니다'))}>
-                  라이브러리 문서함으로 복사해 가져오기
-                </button>
-              </DashSection>
-            )}
-            <button className="danger" onClick={() => void trashCurrent()}>
-              휴지통으로
-            </button>
           </div>
-          <button className="dash-gear" title="보일 항목" onClick={() => setDashMenu((m) => !m)}>
-            ⚙
-          </button>
+
           {dashMenu && (
             <div className="dash-menu">
               {(
@@ -1683,6 +1742,40 @@ export function App() {
         </div>
       )}
 
+      {ctx && (
+        <div className="ctx-back" onMouseDown={() => setCtx(null)} onContextMenu={(e) => (e.preventDefault(), setCtx(null))}>
+          <div className="ctx-menu menu-list" style={{ left: Math.min(ctx.x, window.innerWidth - 230), top: Math.min(ctx.y, window.innerHeight - 260) }} onMouseDown={(e) => e.stopPropagation()}>
+            {(() => {
+              const r = ctx.row;
+              const file = isTextFile(r.path);
+              const isCur = current?.path === r.path;
+              const go = (f: () => unknown) => () => {
+                setCtx(null);
+                void f();
+              };
+              const flag = (k: 'favorite' | 'material') => async () => {
+                const u = await api.setFlags(r.path, { [k]: !r[k] });
+                setRows((rs) => rs.map((x) => (x.path === u.path ? u : x)));
+              };
+              return (
+                <>
+                  <button onClick={go(() => open(r.path))}>열기</button>
+                  {!file && <button onClick={go(flag('favorite'))}>{r.favorite ? '즐겨찾기 빼기' : '즐겨찾기'}</button>}
+                  {!file && <button onClick={go(flag('material'))}>{r.material ? '추가자료 풀기' : '추가자료로 (통계·내보내기 제외)'}</button>}
+                  {isCur && <button onClick={go(splitHere)}>커서 자리에서 나누기</button>}
+                  {isCur && <button onClick={go(copyLink)}>이 글 링크 복사</button>}
+                  {file && <button onClick={go(() => api.importToInbox(r.path).then(() => say('문서함으로 복사해 가져왔습니다')))}>문서함으로 복사해 가져오기</button>}
+                  <div className="ctx-sep" />
+                  <button className="danger" onClick={go(() => (isCur ? trashCurrent() : deleteSheets(picked.includes(r.path) ? picked : [r.path])))}>
+                    휴지통으로 (⌫)
+                  </button>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
       {groupDlg && <GroupDialog title={groupDlg.mode === 'new' ? '새로운 그룹' : '그룹 편집'} value={groupDlg.draft} onCancel={() => setGroupDlg(null)} onDone={(g) => void finishGroup(g)} />}
 
       {styleEdit && (
@@ -1761,10 +1854,13 @@ function Todo({ name, onTodo, children }: { name: string; onTodo(n: string): voi
   );
 }
 
-function DashSection({ title, children }: { title: string; children: ReactNode }) {
+function DashSection({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
     <section className="dsec">
-      <div className="dsec-title">{title}</div>
+      <div className="dsec-title">
+        <span>{title}</span>
+        {action}
+      </div>
       {children}
     </section>
   );
@@ -1820,8 +1916,8 @@ const METRICS: [Goal['metric'], string][] = [
 ];
 const DAYS = ['월', '화', '수', '목', '금', '토', '일'];
 
-function GoalBox({ view, onSet }: { view: GoalView | null; onSet(g: Goal | null): Promise<void> }) {
-  const [edit, setEdit] = useState(false);
+function GoalBox({ view, onSet, startEdit, onClose }: { view: GoalView | null; onSet(g: Goal | null): Promise<void>; startEdit?: boolean; onClose?(): void }) {
+  const [edit, setEdit] = useState(!!startEdit);
   const [g, setG] = useState<Goal>({ type: 'atLeast', metric: 'chars', target: 3000, days: [] });
   useEffect(() => {
     if (view) setG(view.goal);
@@ -1885,8 +1981,8 @@ function GoalBox({ view, onSet }: { view: GoalView | null; onSet(g: Goal | null)
       </div>
       <div className="row-btns">
         <button onClick={() => void onSet(g).then(() => setEdit(false))}>저장</button>
-        {view && <button onClick={() => void onSet(null).then(() => setEdit(false))}>목표 지우기</button>}
-        <button onClick={() => setEdit(false)}>취소</button>
+        {view && <button onClick={() => void onSet(null).then(() => (setEdit(false), onClose?.()))}>목표 지우기</button>}
+        <button onClick={() => (setEdit(false), !view && onClose?.())}>취소</button>
       </div>
     </div>
   );
@@ -1907,7 +2003,7 @@ function KeywordBox({ row, onChange }: { row?: SheetRow; onChange(r: SheetRow): 
         </span>
       ))}
       <input
-        placeholder="키워드 붙이기 ⏎"
+        placeholder="키워드 추가"
         value={v}
         onChange={(e) => setV(e.target.value)}
         onKeyDown={(e) => {

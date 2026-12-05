@@ -210,6 +210,8 @@ export interface Api {
   openPreviousVersions(): Promise<void>;
   installedFonts(): Promise<{ label: string; family: string }[]>;
   runningReadonly(): Promise<boolean>;
+  /** Finder에서 열어 달라고 온 파일들 */
+  takeOpenedFiles(): Promise<string[]>;
   // 프로젝트 메뉴·템플릿
   renameProject(project: string, name: string): Promise<void>;
   setProjectArchived(project: string, archived: boolean): Promise<void>;
@@ -384,6 +386,7 @@ const tauriApi: Api = {
   openPreviousVersions: () => invoke('open_previous_versions'),
   installedFonts: () => invoke('installed_fonts'),
   runningReadonly: () => invoke('running_readonly'),
+  takeOpenedFiles: () => invoke('take_opened_files'),
   renameProject: (project, name) => invoke('rename_project', { project, name }),
   setProjectArchived: (project, archived) => invoke('set_project_archived', { project, archived }),
   templates: (project) => invoke('templates', { project }),
@@ -610,6 +613,7 @@ function memoryApi(): Api {
     },
     openPreviousVersions: async () => {},
     runningReadonly: async () => false,
+    takeOpenedFiles: async () => [],
     installedFonts: async () => [
       { label: 'Georgia', family: 'Georgia' },
       { label: 'Times New Roman', family: 'Times New Roman' },

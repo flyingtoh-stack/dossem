@@ -22,6 +22,7 @@ sha2 = "0.10"
 base64 = "0.22"
 hmac = "0.12"
 ttf-parser = "0.25"
+unicode-normalization = "0.1"
 keyring = { version = "3", features = ["apple-native"] }
 flate2 = "1"
 tar = "0.4"

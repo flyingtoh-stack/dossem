@@ -448,6 +448,7 @@ fn backup_now(st: State<AppState>) -> R<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .manage(OpenedFiles::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -542,24 +543,48 @@ pub fn run() {
             style_css,
             installed_fonts,
             running_readonly,
-            update_group
+            update_group,
+            take_opened_files
         ])
         .build(tauri::generate_context!())
         .expect("글방 v2를 시작하지 못했습니다");
 
     app.run(|handle, event| {
-        // Finder에서 .md 파일을 열면 문서함으로 가져와 연다
+        // Finder에서 .md 파일을 열면(더블 클릭·‘다음으로 열기’) 그 자리에서 연다.
+        // 앱이 막 켜지는 중이면 화면이 준비되기 전이라 신호를 놓칠 수 있으므로 모아 두었다가 화면이 가져간다.
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if let tauri::RunEvent::Opened { urls } = &event {
-            for url in urls {
-                if let Ok(path) = url.to_file_path() {
-                    let p = path.to_string_lossy().into_owned();
-                    if let Ok(opened) = handle.state::<AppState>().open_file(&p) {
-                        let _ = handle.emit("file-opened", opened);
-                    }
+            let files: Vec<String> = urls
+                .iter()
+                .filter_map(|u| u.to_file_path().ok())
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            if !files.is_empty() {
+                handle
+                    .state::<OpenedFiles>()
+                    .0
+                    .lock()
+                    .unwrap()
+                    .extend(files);
+                let _ = handle.emit("file-opened", ());
+                if let Some(w) = handle.get_webview_window("main") {
+                    let _ = w.unminimize();
+                    let _ = w.show();
+                    let _ = w.set_focus();
                 }
             }
         }
         let _ = (handle, event);
     });
+}
+
+/// Finder에서 열어 달라고 온 파일들 (화면이 가져갈 때까지)
+#[derive(Default)]
+pub struct OpenedFiles(std::sync::Mutex<Vec<String>>);
+
+/// 기다리던 파일들을 가져가기 — 붙인 폴더로 등록하고 경로를 돌려준다
+#[tauri::command]
+fn take_opened_files(st: State<AppState>, opened: State<OpenedFiles>) -> Vec<String> {
+    let files: Vec<String> = opened.0.lock().unwrap().drain(..).collect();
+    files.iter().filter_map(|f| st.open_file(f).ok()).collect()
 }

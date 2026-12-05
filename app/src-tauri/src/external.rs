@@ -6,6 +6,7 @@ use geulbang_core::SheetInfo;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use unicode_normalization::UnicodeNormalization;
 
 pub const TEXT_EXTS: [&str; 4] = ["md", "markdown", "txt", "text"];
 
@@ -163,7 +164,7 @@ impl AppState {
                 path: s(dir),
                 name: dir
                     .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
+                    .map(|n| n.to_string_lossy().nfc().collect())
                     .unwrap_or_else(|| s(dir)),
                 icon: Some("folder".into()),
                 color: None,
@@ -194,9 +195,12 @@ impl AppState {
     pub fn load_file(&self, path: &str) -> R<SheetDoc> {
         let p = Path::new(path);
         let raw = std::fs::read(p).map_err(e)?;
-        let text = String::from_utf8_lossy(&raw)
+        // 맥 파일 이름에서 온 ‘풀어 쓴 한글(NFD)’은 붙여 쓴 한글(NFC)로 보여 준다
+        let text: String = String::from_utf8_lossy(&raw)
             .trim_start_matches('\u{feff}')
-            .replace("\r\n", "\n");
+            .replace("\r\n", "\n")
+            .nfc()
+            .collect();
         let meta = std::fs::metadata(p).map_err(e)?;
         let extra = self.ext_meta(path);
         let info = SheetInfo {
@@ -375,6 +379,15 @@ fn collect(dir: &Path, deep: bool, out: &mut Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nfd_text_shown_composed() {
+        let t = tempfile::tempdir().unwrap();
+        let st = AppState::open(t.path().join("lib"), t.path().join("data")).unwrap();
+        let f = t.path().join("a.md");
+        std::fs::write(&f, "\u{1100}\u{1161}\u{11ab}").unwrap(); // ㄱ+ㅏ+ㄴ (풀어 쓴 ‘간’)
+        assert_eq!(st.load_file(&s(&f)).unwrap().text, "간");
+    }
 
     #[test]
     fn trash_and_restore_file() {

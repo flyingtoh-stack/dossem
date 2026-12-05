@@ -4,6 +4,7 @@
 
 | 버전 | 날짜 | 기록 | 내려받기 |
 |---|---|---|---|
+| 0.9.1 | 2026-12-05 | [v0.9.1.md](v0.9.1.md) | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.9.1) |
 | 0.9.0 | 2026-12-05 | [v0.9.0.md](v0.9.0.md) | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.9.0) |
 | 0.8.2 | 2026-12-05 | [v0.8.2.md](v0.8.2.md) | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.8.2) |
 | 0.8.1 | 2026-12-05 | [v0.8.1.md](v0.8.1.md) | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.8.1) |

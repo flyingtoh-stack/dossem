@@ -107,6 +107,7 @@ export interface MarkupOptions {
 }
 
 const syntax = Decoration.mark({ class: 'gb-syntax' });
+const hang = Decoration.mark({ class: 'gb-syntax gb-hang' });
 const hidden = Decoration.replace({});
 
 function build(view: EditorView, lines: Line[], opts: MarkupOptions): DecorationSet {
@@ -120,7 +121,8 @@ function build(view: EditorView, lines: Line[], opts: MarkupOptions): Decoration
     const cls = ln.k.t === 'heading' ? `gb-h gb-h${ln.k.level}` : LINE_CLASS[ln.k.t];
     if (cls) b.add(ln.s, ln.s, Decoration.line({ class: cls }));
     // 줄 머리 기호 (# , > , - …) 흐리게
-    if (ln.cs > ln.s && ln.k.t !== 'code') b.add(ln.s, Math.min(ln.cs, ln.e), syntax);
+    // 제목 기호(#)는 글 칸 왼쪽 바깥에 걸쳐 보이게 (본문과 제목의 첫 글자가 나란히)
+    if (ln.cs > ln.s && ln.k.t !== 'code') b.add(ln.s, Math.min(ln.cs, ln.e), ln.k.t === 'heading' && ln.cs < ln.e ? hang : syntax);
     // 글자 마크업 (겹치지 않게 앞에서부터)
     const marks: [number, number, Decoration][] = [];
     for (const m of ln.i) {
@@ -334,6 +336,26 @@ function enterTable(view: EditorView, dir: 1 | -1): boolean {
 
 /** 새 표 틀 */
 export const TABLE_TEMPLATE = '| 제목 | 제목 |\n|---|---|\n| 내용 | 내용 |\n';
+
+// ---------- 고른 글 안의 빈칸을 점(·)으로 (글자는 그대로 보이게) ----------
+const selSpace = Decoration.mark({ class: 'gb-selws' });
+export const selectionSpaces: Extension = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet = Decoration.none;
+    update(u: ViewUpdate) {
+      if (!(u.selectionSet || u.docChanged)) return;
+      if (u.view.composing) return;
+      const b = new RangeSetBuilder<Decoration>();
+      const sel = u.state.selection.main;
+      if (!sel.empty && sel.to - sel.from < 20000) {
+        const text = u.state.sliceDoc(sel.from, sel.to);
+        for (let i = 0; i < text.length; i++) if (text[i] === ' ') b.add(sel.from + i, sel.from + i + 1, selSpace);
+      }
+      this.decorations = b.finish();
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
 
 // ---------- 집중 기능 ----------
 export type Highlight = 'off' | 'line' | 'sentence' | 'paragraph';
