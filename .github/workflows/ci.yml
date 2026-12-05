@@ -38,9 +38,11 @@ jobs:
       - working-directory: app
         run: npm ci && npm run wasm && npm run build
 
-  # Mac 앱 (.dmg) — Actions 화면의 ‘Artifacts’에서 내려받기
+  # Mac 앱 — PR에서는 .dmg를 ‘Artifacts’로, main에 합치면 새 버전을 Releases에 올림(앱의 ‘업데이트’가 여기서 받음)
   mac-app:
     runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -54,9 +56,34 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - working-directory: app
-        run: npm ci && npm run wasm && npm run tauri build -- --bundles dmg
+        run: npm ci && npm run wasm && npm run tauri build -- --bundles app,dmg
+      - name: 업데이트 묶음 만들기 (.app.tar.gz + SHA-256)
+        run: |
+          VERSION=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          cd target/release/bundle/macos
+          tar -czf "$GITHUB_WORKSPACE/geulbang-v2-macos.app.tar.gz" "글방 v2.app"
+          cd "$GITHUB_WORKSPACE"
+          shasum -a 256 geulbang-v2-macos.app.tar.gz | awk '{print $1}' > geulbang-v2-macos.app.tar.gz.sha256
+          cp target/release/bundle/dmg/*.dmg "geulbang-v2-$VERSION.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: 글방v2-mac
-          path: target/release/bundle/dmg/*.dmg
+          path: geulbang-v2-*.dmg
           if-no-files-found: error
+      - name: 이 버전이 이미 올라갔는지
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: tag
+        run: |
+          if git ls-remote --tags origin "refs/tags/v$VERSION" | grep -q .; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+      - name: 새 버전 올리기 (Releases)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.tag.outputs.exists == 'false'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: 글방 v2 ${{ env.VERSION }}
+          body_path: app/RELEASE_NOTES.md
+          files: |
+            geulbang-v2-macos.app.tar.gz
+            geulbang-v2-macos.app.tar.gz.sha256
+            geulbang-v2-*.dmg

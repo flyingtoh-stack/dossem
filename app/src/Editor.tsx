@@ -1,7 +1,7 @@
 // 에디터: CodeMirror 6 + 실시간 마크업(Rust WASM) + 집중 기능 + 자동 저장(한글 조합 중에는 미룸)
-import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useRef, type Ref, type MouseEvent as RMouseEvent } from 'react';
 import { EditorState, Compartment, type Extension } from '@codemirror/state';
-import { EditorView, keymap, drawSelection } from '@codemirror/view';
+import { EditorView, keymap, drawSelection, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, search } from '@codemirror/search';
 import { liveMarkup, focusMode, fixedScroll, type Highlight, type Fixed, type Stats, type Line } from './markup';
@@ -96,6 +96,7 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, handle }:
         history(),
         drawSelection(),
         EditorView.lineWrapping,
+        placeholder('여기에 쓰세요 — 첫 줄이 제목이 됩니다 (# 을 앞에 붙이면 큰 제목)'),
         search({ top: true }),
         keymap.of([{ key: 'Enter', run: continueList }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         liveMarkup((s, l, t) => statsRef.current(s, l, t)),
@@ -109,7 +110,11 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, handle }:
     });
     const v = new EditorView({ state, parent: el });
     view.current = v;
+    // 화면이 다 그려진 뒤 초점 (Safari 엔진은 바로 부르면 무시하기도 함)
     v.focus();
+    requestAnimationFrame(() => {
+      if (view.current === v && !v.hasFocus) v.focus();
+    });
     return () => {
       // 떠나기 전에 남은 저장
       const p = pending.current;
@@ -156,5 +161,16 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, handle }:
     flush,
   }));
 
-  return <div className="editor-host" ref={host} />;
+  // 글 아래 빈 곳을 눌러도 바로 쓸 수 있게: 끝에 커서를 두고 초점
+  const focusEnd = (e: RMouseEvent) => {
+    const v = view.current;
+    if (!v) return;
+    const t = e.target as HTMLElement;
+    if (t.closest('.cm-content')) return;
+    e.preventDefault();
+    v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true });
+    v.focus();
+  };
+
+  return <div className="editor-host" ref={host} onMouseDown={focusEnd} />;
 }
