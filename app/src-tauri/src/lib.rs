@@ -94,6 +94,22 @@ fn write_file(path: String, content: String) -> R<()> {
         .map_err(|e| e.to_string())
 }
 #[tauri::command]
+fn set_goal(st: State<AppState>, path: String, goal: Option<geulbang_core::Goal>) -> R<SheetRow> {
+    st.set_goal(&path, goal)
+}
+#[tauri::command]
+fn goal_view(st: State<AppState>, path: String) -> R<Option<ops::GoalView>> {
+    st.goal_view(&path)
+}
+#[tauri::command]
+fn split_sheet(st: State<AppState>, path: String, at: usize) -> R<SheetRow> {
+    st.split(&path, at)
+}
+#[tauri::command]
+fn merge_sheets(st: State<AppState>, paths: Vec<String>) -> R<SheetRow> {
+    st.merge(&paths)
+}
+#[tauri::command]
 fn backup_now(st: State<AppState>) -> R<()> {
     st.backup_now()
 }
@@ -134,6 +150,10 @@ pub fn run() {
             search,
             export_sheets,
             write_file,
+            set_goal,
+            goal_view,
+            split_sheet,
+            merge_sheets,
             backup_now
         ])
         .build(tauri::generate_context!())

@@ -47,6 +47,24 @@ export interface Found {
   score: number;
 }
 
+export type GoalKind = 'atLeast' | 'about' | 'atMost';
+export type GoalMetric = 'chars' | 'charsNoSpace' | 'words' | 'sentences' | 'paragraphs' | 'manuscriptPages' | 'readingMinutes';
+export interface Goal {
+  type: GoalKind;
+  metric: GoalMetric;
+  target: number;
+  deadline?: string;
+  days?: number[];
+}
+export interface GoalView {
+  goal: Goal;
+  current: number;
+  target: number;
+  ratio: number;
+  state: 'below' | 'met' | 'over';
+  dailyLeft: number | null;
+}
+
 export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 export interface Api {
@@ -65,6 +83,10 @@ export interface Api {
   search(query: string): Promise<Found[]>;
   exportSheets(paths: string[], format: 'md' | 'txt' | 'html', title: string): Promise<string>;
   saveFileAs(content: string, defaultName: string, ext: string): Promise<boolean>;
+  setGoal(path: string, goal: Goal | null): Promise<SheetRow>;
+  goalView(path: string): Promise<GoalView | null>;
+  splitSheet(path: string, at: number): Promise<SheetRow>;
+  mergeSheets(paths: string[]): Promise<SheetRow>;
 }
 
 const tauriApi: Api = {
@@ -89,6 +111,10 @@ const tauriApi: Api = {
     await invoke('write_file', { path, content });
     return true;
   },
+  setGoal: (path, goal) => invoke('set_goal', { path, goal }),
+  goalView: (path) => invoke('goal_view', { path }),
+  splitSheet: (path, at) => invoke('split_sheet', { path, at }),
+  mergeSheets: (paths) => invoke('merge_sheets', { paths }),
 };
 
 // ---------- 브라우저 미리보기용 메모리 흉내 ----------
@@ -97,6 +123,7 @@ function memoryApi(): Api {
   const now = () => new Date().toISOString();
   let n = 0;
   const sheets = new Map<string, Sheet>();
+  const goals = new Map<string, Goal | null>();
   const tree: LibraryTree = {
     root: '/lib',
     inbox: '/lib/notes/inbox',
@@ -180,6 +207,31 @@ function memoryApi(): Api {
     search: async (q) => [...sheets.values()].filter((s) => s.group !== tree.trash && q && s.text.includes(q)).map(row).map((r) => ({ path: r.path, title: r.title, snippet: r.preview, score: 1 })),
     exportSheets: async (paths) => paths.map((p) => get(p).text).join('\n\n'),
     saveFileAs: async () => true,
+    setGoal: async (p, goal) => {
+      goals.set(p, goal);
+      return row(get(p));
+    },
+    goalView: async (p) => {
+      const g = goals.get(p);
+      if (!g) return null;
+      const current = [...get(p).text].length;
+      const ratio = current / Math.max(1, g.target);
+      return { goal: g, current, target: g.target, ratio, state: ratio >= 1 ? 'met' : 'below', dailyLeft: null };
+    },
+    splitSheet: async (p, at) => {
+      const s = get(p);
+      const tail = s.text.slice(at).replace(/^\n+/, '');
+      s.text = s.text.slice(0, at).trimEnd();
+      const n2 = add(s.group, tail);
+      n2.order = s.order + 0.5;
+      return row(n2);
+    },
+    mergeSheets: async (paths) => {
+      const [first, ...rest] = paths.map(get);
+      first.text = [first.text.trimEnd(), ...rest.map((r) => r.text.trimStart())].join('\n\n');
+      rest.forEach((r) => (r.group = tree.trash));
+      return row(first);
+    },
   };
 }
 
