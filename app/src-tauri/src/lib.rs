@@ -35,8 +35,24 @@ fn new_sheet(st: State<AppState>, group: String, text: Option<String>) -> R<Shee
     st.new_sheet(&group, text.as_deref().unwrap_or(""))
 }
 #[tauri::command]
-fn new_group(st: State<AppState>, parent: String, name: String) -> R<String> {
-    st.new_group(&parent, &name)
+fn new_group(
+    st: State<AppState>,
+    parent: String,
+    name: String,
+    icon: Option<String>,
+    color: Option<String>,
+) -> R<String> {
+    st.new_group_with(&parent, &name, icon, color)
+}
+#[tauri::command]
+fn update_group(
+    st: State<AppState>,
+    path: String,
+    name: String,
+    icon: Option<String>,
+    color: Option<String>,
+) -> R<()> {
+    st.update_group(&path, &name, icon, color)
 }
 #[tauri::command]
 fn new_project(st: State<AppState>, name: String) -> R<String> {
@@ -525,7 +541,8 @@ pub fn run() {
             print_css,
             style_css,
             installed_fonts,
-            running_readonly
+            running_readonly,
+            update_group
         ])
         .build(tauri::generate_context!())
         .expect("글방 v2를 시작하지 못했습니다");

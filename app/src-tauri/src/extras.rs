@@ -605,6 +605,31 @@ mod tests {
     }
 
     #[test]
+    fn group_icon_color_edit() {
+        let (_t, st) = state();
+        let notes = s(&st.lib.root().join("notes"));
+        let g = st
+            .new_group_with(&notes, "수필", Some("folder".into()), Some("red".into()))
+            .unwrap();
+        let tree = st.tree().unwrap();
+        let n = tree.groups.iter().find(|x| x.path == g).unwrap();
+        assert_eq!(
+            (n.icon.as_deref(), n.color.as_deref()),
+            (Some("folder"), Some("red"))
+        );
+        st.update_group(&g, "새 이름", Some("star".into()), None)
+            .unwrap();
+        let tree = st.tree().unwrap();
+        let n = tree.groups.iter().find(|x| x.path == g).unwrap();
+        assert_eq!(n.name, "새 이름");
+        assert_eq!(
+            (n.icon.as_deref(), n.color.as_deref()),
+            (Some("star"), None)
+        );
+        assert!(st.new_group_with(&notes, "  ", None, None).is_err());
+    }
+
+    #[test]
     fn project_stats_and_history() {
         let (_t, st) = state();
         let p = st.new_project("책").unwrap();

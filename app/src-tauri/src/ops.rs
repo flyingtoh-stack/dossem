@@ -36,6 +36,9 @@ pub struct TreeNode {
     pub path: String,
     pub name: String,
     pub icon: Option<String>,
+    /// 그룹 색 (예: "red", "blue")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     pub children: Vec<TreeNode>,
 }
 
@@ -256,6 +259,7 @@ impl AppState {
                 path: n.dir.to_string_lossy().into_owned(),
                 name: n.info.name,
                 icon: n.info.icon,
+                color: n.info.color,
                 children: n.children.into_iter().map(conv).collect(),
             }
         }
@@ -413,6 +417,20 @@ impl AppState {
     }
 
     pub fn new_group(&self, parent: &str, name: &str) -> R<String> {
+        self.new_group_with(parent, name, None, None)
+    }
+
+    /// 새 그룹 (아이콘·색 함께)
+    pub fn new_group_with(
+        &self,
+        parent: &str,
+        name: &str,
+        icon: Option<String>,
+        color: Option<String>,
+    ) -> R<String> {
+        if name.trim().is_empty() {
+            return Err("그룹 이름을 넣어 주세요".into());
+        }
         let parent = PathBuf::from(parent);
         let orders = self
             .lib
@@ -424,13 +442,33 @@ impl AppState {
             id: geulbang_core::new_id(),
             name: name.trim().to_string(),
             order: self.last_order(orders),
-            icon: None,
-            color: None,
+            icon,
+            color,
             sort: SortMode::Manual,
             keywords: vec![],
             goal: None,
         };
         Ok(s(&self.lib.create_group(&parent, &info).map_err(e)?))
+    }
+
+    /// 그룹 이름·아이콘·색 고치기
+    pub fn update_group(
+        &self,
+        path: &str,
+        name: &str,
+        icon: Option<String>,
+        color: Option<String>,
+    ) -> R<()> {
+        let dir = Path::new(path);
+        let file = dir.join("group.json");
+        let mut info: GroupInfo =
+            serde_json::from_slice(&std::fs::read(&file).map_err(e)?).map_err(e)?;
+        if !name.trim().is_empty() {
+            info.name = name.trim().to_string();
+        }
+        info.icon = icon;
+        info.color = color;
+        self.lib.save_group_info(dir, &info).map_err(e)
     }
 
     pub fn new_project(&self, name: &str) -> R<String> {

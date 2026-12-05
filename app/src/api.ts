@@ -5,6 +5,7 @@ export interface TreeNode {
   path: string;
   name: string;
   icon: string | null;
+  color?: string | null;
   children: TreeNode[];
 }
 export interface ProjectView {
@@ -138,7 +139,8 @@ export interface Api {
   loadSheet(path: string): Promise<SheetDoc>;
   saveSheet(path: string, text: string): Promise<SheetRow>;
   newSheet(group: string, text?: string): Promise<SheetRow>;
-  newGroup(parent: string, name: string): Promise<string>;
+  newGroup(parent: string, name: string, icon?: string, color?: string | null): Promise<string>;
+  updateGroup(path: string, name: string, icon: string, color: string | null): Promise<void>;
   newProject(name: string): Promise<string>;
   /** 휴지통으로 — 휴지통 안 자리를 돌려줌 (되돌리기에 씀) */
   trashSheet(path: string): Promise<string>;
@@ -285,7 +287,8 @@ const tauriApi: Api = {
   loadSheet: (path) => invoke('load_sheet', { path }),
   saveSheet: (path, text) => invoke('save_sheet', { path, text }),
   newSheet: (group, text) => invoke('new_sheet', { group, text: text ?? null }),
-  newGroup: (parent, name) => invoke('new_group', { parent, name }),
+  newGroup: (parent, name, icon, color) => invoke('new_group', { parent, name, icon: icon ?? null, color: color ?? null }),
+  updateGroup: (path, name, icon, color) => invoke('update_group', { path, name, icon, color }),
   newProject: (name) => invoke('new_project', { name }),
   trashSheet: (path) => invoke('trash_sheet', { path }),
   restoreSheet: (path) => invoke('restore_sheet', { path }),
@@ -456,13 +459,17 @@ function memoryApi(): Api {
       return row(s);
     },
     newSheet: async (g, text) => row(add(g, text ?? '')),
-    newGroup: async (parent, name) => {
-      const node = { path: `${parent}/g${++n}`, name, icon: null, children: [] };
+    newGroup: async (parent, name, icon, color) => {
+      const node: TreeNode = { path: `${parent}/g${++n}`, name, icon: icon ?? null, color: color ?? null, children: [] };
       const proj = tree.projects.find((p) => p.main === parent);
       if (parent === tree.notes) tree.groups.push(node);
       else if (proj) proj.groups.push(node);
       else findGroup([...tree.groups, ...tree.projects.flatMap((p) => p.groups)], parent)?.children.push(node);
       return node.path;
+    },
+    updateGroup: async (path, name, icon, color) => {
+      const g = findGroup([...tree.groups, ...tree.projects.flatMap((p) => p.groups)], path);
+      if (g) Object.assign(g, { name, icon, color });
     },
     newProject: async (name) => {
       const p = `/lib/projects/p${++n}`;
