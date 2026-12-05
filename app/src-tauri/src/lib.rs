@@ -3,6 +3,7 @@
 pub mod external;
 pub mod extras;
 pub mod filters;
+pub mod fonts;
 pub mod ops;
 pub mod publish;
 pub mod styles;
@@ -292,6 +293,13 @@ fn save_export_style(
 fn delete_export_style(st: State<AppState>, id: String) -> R<()> {
     st.delete_export_style(&id)
 }
+/// 설치된 글꼴 (처음 한 번은 조금 걸림)
+#[tauri::command]
+async fn installed_fonts() -> Vec<fonts::FontFamily> {
+    tauri::async_runtime::spawn_blocking(|| fonts::installed().to_vec())
+        .await
+        .unwrap_or_default()
+}
 /// 미리보기용: 고치는 중인 스타일 → CSS (`scope` 안에만)
 #[tauri::command]
 fn style_css(style: geulbang_export::ExportStyle, scope: String) -> String {
@@ -507,7 +515,8 @@ pub fn run() {
             save_export_style,
             delete_export_style,
             print_css,
-            style_css
+            style_css,
+            installed_fonts
         ])
         .build(tauri::generate_context!())
         .expect("글방 v2를 시작하지 못했습니다");

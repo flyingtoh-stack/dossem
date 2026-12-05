@@ -373,3 +373,11 @@ button.proj-goal:hover { color: var(--accent); }
 .danger-btn { color: #c0392b; }
 .dialog-btns .grow, .grow { flex: 1; }
 @media (max-width: 720px) { .se-body { flex-direction: column; } .se-form { width: auto; } }
+/* 사이드바: 항목이 많아도 줄이 눌리지 않게, 아래 단추 줄은 늘 보이게 */
+.lib > *, .lib .row, .lib .row-wrap, .lib .section, .lib .todo { flex-shrink: 0; }
+.lib-top { position: sticky; top: 0; z-index: 3; background: var(--lib); }
+.lib-foot { position: sticky; bottom: 0; z-index: 3; background: var(--lib); }
+.lib .row-wrap { position: relative; }
+.lib .disclose { position: absolute; top: 50%; transform: translate(6px, -50%); width: 16px; height: 20px; font-size: 12px; line-height: 20px; color: var(--muted); z-index: 1; border-radius: 3px; }
+.lib .disclose:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.lib .row-wrap .row.sel + .row-acts, .lib .row-wrap:has(.row.sel) .disclose { color: #fff; }

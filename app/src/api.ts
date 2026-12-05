@@ -205,6 +205,7 @@ export interface Api {
   verifyAccount(id: string): Promise<string>;
   publish(req: PublishReq): Promise<{ url: string | null; images: number }>;
   openPreviousVersions(): Promise<void>;
+  installedFonts(): Promise<{ label: string; family: string }[]>;
   // 프로젝트 메뉴·템플릿
   renameProject(project: string, name: string): Promise<void>;
   setProjectArchived(project: string, archived: boolean): Promise<void>;
@@ -376,6 +377,7 @@ const tauriApi: Api = {
   verifyAccount: (id) => invoke('verify_account', { id }),
   publish: (req) => invoke('publish_sheets', { req }),
   openPreviousVersions: () => invoke('open_previous_versions'),
+  installedFonts: () => invoke('installed_fonts'),
   renameProject: (project, name) => invoke('rename_project', { project, name }),
   setProjectArchived: (project, archived) => invoke('set_project_archived', { project, archived }),
   templates: (project) => invoke('templates', { project }),
@@ -596,6 +598,10 @@ function memoryApi(): Api {
       throw new Error('미리보기에서는 발행할 수 없습니다');
     },
     openPreviousVersions: async () => {},
+    installedFonts: async () => [
+      { label: 'Georgia', family: 'Georgia' },
+      { label: 'Times New Roman', family: 'Times New Roman' },
+    ],
     renameProject: async (proj, name) => {
       const p = tree.projects.find((x) => x.path === proj);
       if (p) p.name = name;

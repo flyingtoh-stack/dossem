@@ -24,7 +24,8 @@ interface Prefs extends EditorPrefs {
   theme: 'system' | 'light' | 'dark';
   counter: 'chars' | 'words' | 'pages';
   dashParts: Record<string, boolean>;
-  font: 'serif' | 'sans' | 'mono';
+  /** serif·sans·mono, 또는 설치된 글꼴 `sys:가족이름` */
+  font: string;
   paraSpace: number;
   indent: number;
   caret: number;
@@ -52,6 +53,12 @@ const FONTS = {
   sans: "-apple-system, 'Apple SD Gothic Neo', 'Pretendard', 'Noto Sans KR', sans-serif",
   mono: "ui-monospace, 'SF Mono', Menlo, 'D2Coding', monospace",
 };
+
+/** 글꼴 설정 → CSS (설치된 글꼴이면 그 글꼴 먼저, 없으면 명조로) */
+function fontCss(f: string): string {
+  if (f.startsWith('sys:')) return `"${f.slice(4).replace(/"/g, '')}", ${FONTS.serif}`;
+  return FONTS[f as keyof typeof FONTS] ?? FONTS.serif;
+}
 
 function loadPrefs(): Prefs {
   try {
@@ -125,6 +132,25 @@ export function App() {
   const [tplMenu, setTplMenu] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [sysFonts, setSysFonts] = useState<{ label: string; family: string }[] | null>(null);
+  useEffect(() => {
+    if (settings && !sysFonts) void api.installedFonts().then(setSysFonts).catch(() => setSysFonts([]));
+  }, [settings, sysFonts]);
+  // 마크다운 폴더에서 펼친 하위 폴더 (처음엔 모두 접힘)
+  const [openDirs, setOpenDirs] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('gb.openDirs.v1') ?? '{}');
+    } catch {
+      return {};
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('gb.openDirs.v1', JSON.stringify(openDirs));
+    } catch {
+      /* 괜찮음 */
+    }
+  }, [openDirs]);
   const [styles, setStyles] = useState<ExportStyle[]>([]);
   const [styleId, setStyleId] = useState<string>(() => {
     try {
@@ -179,7 +205,7 @@ export function App() {
     document.documentElement.dataset.theme = prefs.theme;
     document.documentElement.style.setProperty('--font-size', `${prefs.fontSize}px`);
     document.documentElement.style.setProperty('--line-width', `${prefs.lineWidth}em`);
-    document.documentElement.style.setProperty('--editor-font', FONTS[prefs.font]);
+    document.documentElement.style.setProperty('--editor-font', fontCss(prefs.font));
     document.documentElement.style.setProperty('--para-space', `${prefs.paraSpace}em`);
     document.documentElement.style.setProperty('--indent', `${prefs.indent}em`);
     document.documentElement.style.setProperty('--caret', `${prefs.caret}px`);
@@ -706,7 +732,12 @@ export function App() {
       {nodes.map((n) => (
         <div key={n.path}>
           <div className={`row-wrap${kind === 'external' ? ' ext' : ''}`}>
-            <button className={`row${place?.path === n.path ? ' sel' : ''}`} style={{ paddingLeft: 10 + depth * 14 }} onClick={() => pick({ kind, path: n.path, name: n.name })}>
+            {kind === 'external' && n.children.length > 0 && (
+              <button className="disclose" style={{ left: depth * 14 }} title={openDirs[n.path] ? '접기' : '하위 폴더 펼치기'} onClick={() => setOpenDirs((o) => ({ ...o, [n.path]: !o[n.path] }))}>
+                {openDirs[n.path] ? '⌄' : '›'}
+              </button>
+            )}
+            <button className={`row${place?.path === n.path ? ' sel' : ''}`} style={{ paddingLeft: 10 + depth * 14 + (kind === 'external' ? 8 : 0) }} onClick={() => pick({ kind, path: n.path, name: n.name, ...(kind === 'external' ? { deep: true } : {}) })}>
               <Ico name={kind === 'external' ? 'folder' : 'doc'} />
               <span className="nm">{n.name}</span>
             </button>
@@ -723,7 +754,7 @@ export function App() {
               </span>
             )}
           </div>
-          {n.children.length > 0 && <Tree nodes={n.children} depth={depth + 1} kind={kind} />}
+          {n.children.length > 0 && (kind !== 'external' || openDirs[n.path]) && <Tree nodes={n.children} depth={depth + 1} kind={kind} />}
         </div>
       ))}
     </>
@@ -1418,10 +1449,20 @@ export function App() {
             </label>
             <label>
               글꼴
-              <select value={prefs.font} onChange={(e) => setPrefs({ ...prefs, font: e.target.value as Prefs['font'] })}>
-                <option value="serif">명조 (바탕)</option>
-                <option value="sans">고딕</option>
-                <option value="mono">고정폭</option>
+              <select value={prefs.font} onChange={(e) => setPrefs({ ...prefs, font: e.target.value })} style={{ fontFamily: fontCss(prefs.font) }}>
+                <optgroup label="기본">
+                  <option value="serif">명조 (바탕)</option>
+                  <option value="sans">고딕</option>
+                  <option value="mono">고정폭</option>
+                </optgroup>
+                <optgroup label={sysFonts ? `이 맥에 설치된 글꼴 (${sysFonts.length})` : '설치된 글꼴 읽는 중…'}>
+                  {(sysFonts ?? []).map((f) => (
+                    <option key={f.family} value={`sys:${f.family}`}>
+                      {f.label}
+                    </option>
+                  ))}
+                  {prefs.font.startsWith('sys:') && !sysFonts?.some((f) => `sys:${f.family}` === prefs.font) && <option value={prefs.font}>{prefs.font.slice(4)}</option>}
+                </optgroup>
               </select>
             </label>
             <label>

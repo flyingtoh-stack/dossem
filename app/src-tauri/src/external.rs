@@ -115,21 +115,51 @@ impl AppState {
     }
 
     /// 외부 폴더 나무 (하위 폴더 = 그룹, 숨김 폴더 제외)
+    /// 붙인 폴더들의 하위 폴더 나무 — 글(.md·.txt)이 어딘가에 든 폴더만 (빈 폴더·그림 폴더·앱 묶음은 뺌)
     pub fn external_tree(&self) -> Vec<TreeNode> {
-        fn walk(dir: &Path, depth: usize) -> TreeNode {
+        fn skip(p: &Path) -> bool {
+            let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            hidden(p)
+                || matches!(n, "node_modules" | "target" | "__pycache__" | "Library")
+                || [
+                    ".app",
+                    ".bundle",
+                    ".photoslibrary",
+                    ".gbsheet",
+                    ".framework",
+                    ".pkg",
+                ]
+                .iter()
+                .any(|x| n.ends_with(x))
+        }
+        /// (나무, 안에 글이 있는가)
+        fn walk(dir: &Path, depth: usize) -> (TreeNode, bool) {
             let mut children = Vec::new();
-            if depth < 6 {
-                if let Ok(rd) = std::fs::read_dir(dir) {
-                    let mut subs: Vec<PathBuf> = rd
-                        .flatten()
-                        .map(|e| e.path())
-                        .filter(|p| p.is_dir() && !hidden(p))
-                        .collect();
-                    subs.sort();
-                    children = subs.iter().map(|p| walk(p, depth + 1)).collect();
+            let mut has_text = false;
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                let mut subs = Vec::new();
+                for en in rd.flatten() {
+                    let p = en.path();
+                    if p.is_dir() {
+                        if !skip(&p) {
+                            subs.push(p);
+                        }
+                    } else if is_text_file(&p) {
+                        has_text = true;
+                    }
+                }
+                subs.sort();
+                if depth < 6 {
+                    for p in subs {
+                        let (node, text) = walk(&p, depth + 1);
+                        if text {
+                            has_text = true;
+                            children.push(node);
+                        }
+                    }
                 }
             }
-            TreeNode {
+            let node = TreeNode {
                 path: s(dir),
                 name: dir
                     .file_name()
@@ -137,11 +167,12 @@ impl AppState {
                     .unwrap_or_else(|| s(dir)),
                 icon: Some("folder".into()),
                 children,
-            }
+            };
+            (node, has_text)
         }
         self.external_folders()
             .iter()
-            .map(|f| walk(Path::new(f), 0))
+            .map(|f| walk(Path::new(f), 0).0)
             .collect()
     }
 
@@ -306,6 +337,32 @@ fn collect(dir: &Path, deep: bool, out: &mut Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tree_shows_only_folders_with_text() {
+        let t = tempfile::tempdir().unwrap();
+        let st = AppState::open(t.path().join("lib"), t.path().join("data")).unwrap();
+        let root = t.path().join("다운로드");
+        for d in [
+            "글/깊은 곳",
+            "fonts",
+            "그림/assets",
+            "앱.app/Contents",
+            ".숨김",
+        ] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join("글/깊은 곳/메모.md"), "가").unwrap();
+        std::fs::write(root.join("fonts/a.ttf"), "x").unwrap();
+        std::fs::write(root.join("앱.app/Contents/x.md"), "x").unwrap();
+        std::fs::write(root.join(".숨김/y.md"), "y").unwrap();
+        st.add_external(&s(&root)).unwrap();
+        let tree = st.external_tree();
+        assert_eq!(tree.len(), 1, "붙인 폴더는 늘 보임");
+        let names: Vec<&str> = tree[0].children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["글"]);
+        assert_eq!(tree[0].children[0].children[0].name, "깊은 곳");
+    }
 
     #[test]
     fn external_folder_flow() {
