@@ -5,11 +5,16 @@ import { EditorView, keymap, drawSelection, placeholder } from '@codemirror/view
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, search } from '@codemirror/search';
 import { liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, selectionSpaces, type Highlight, type Fixed, type Stats, type Line } from './markup';
+import { codeHighlight, htmlHasFormatting, htmlToMarkdown, mathView, type MarkSet } from './rich';
 
 export interface EditorPrefs {
   highlight: Highlight;
   marker: boolean;
   fixed: Fixed;
+  /** 서식 있는 글을 붙여 넣으면 마크다운으로 */
+  pasteMd?: boolean;
+  /** 굵게·기울임·하이라이트·지움 표시 */
+  marks?: MarkSet;
 }
 
 export interface EditorHandle {
@@ -208,12 +213,24 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
         linkClick((u) => extra.current.onOpenUrl?.(u)),
         tableView,
         tableArrows,
+        mathView,
+        codeHighlight,
         selectionSpaces,
         EditorView.domEventHandlers({
           // 그림 붙여 넣기 → 시트 그림 폴더에 저장하고 ![](경로) 넣기
           paste(e, v) {
             const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
             const save = extra.current.onPasteImage;
+            const html = e.clipboardData?.getData('text/html') ?? '';
+            if (!files.length && html && prefsRef.current.pasteMd !== false && htmlHasFormatting(html)) {
+              // 서식 있는 글(웹·워드 등) → 마크다운
+              const md = htmlToMarkdown(html, prefsRef.current.marks);
+              if (!md) return false;
+              e.preventDefault();
+              const r = v.state.selection.main;
+              v.dispatch({ changes: { from: r.from, to: r.to, insert: md }, selection: { anchor: r.from + md.length }, scrollIntoView: true });
+              return true;
+            }
             if (!files.length || !save) return false;
             e.preventDefault();
             const at = v.state.selection.main.from;

@@ -582,3 +582,38 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none 
 .proof-acts { display: flex; gap: 6px; margin-top: 4px; }
 .proof-acts button { padding: 2px 10px; font-size: 11.5px; }
 .dash-tabs { padding: 0 8px !important; gap: 2px !important; } .dash-tabs button { width: 30px !important; flex: none; } .dash-tabs .grow { min-width: 0; }
+
+/* 코드 구문 강조 (밝음·어두움) */
+.editor-host .tok-keyword, .editor-host .tok-modifier, .editor-host .tok-controlKeyword { color: #a626a4; }
+.editor-host .tok-string, .editor-host .tok-string2 { color: #50a14f; }
+.editor-host .tok-comment { color: #a0a1a7; font-style: italic; }
+.editor-host .tok-number, .editor-host .tok-bool, .editor-host .tok-atom { color: #c18401; }
+.editor-host .tok-typeName, .editor-host .tok-className, .editor-host .tok-namespace { color: #b76b01; }
+.editor-host .tok-propertyName { color: #4078f2; }
+.editor-host .tok-definition, .editor-host .tok-function { color: #0184bc; }
+.editor-host .tok-operator, .editor-host .tok-punctuation { color: #6b7280; }
+.editor-host .tok-meta, .editor-host .tok-macroName { color: #e45649; }
+.editor-host .tok-tagName { color: #e45649; }
+.editor-host .tok-attributeName { color: #986801; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .editor-host .tok-keyword, :root:not([data-theme="light"]) .editor-host .tok-modifier { color: #c678dd; }
+  :root:not([data-theme="light"]) .editor-host .tok-string { color: #98c379; }
+  :root:not([data-theme="light"]) .editor-host .tok-number, :root:not([data-theme="light"]) .editor-host .tok-bool { color: #d19a66; }
+  :root:not([data-theme="light"]) .editor-host .tok-propertyName { color: #61afef; }
+  :root:not([data-theme="light"]) .editor-host .tok-typeName, :root:not([data-theme="light"]) .editor-host .tok-className { color: #e5c07b; }
+}
+:root[data-theme="dark"] .editor-host .tok-keyword { color: #c678dd; }
+:root[data-theme="dark"] .editor-host .tok-string { color: #98c379; }
+:root[data-theme="dark"] .editor-host .tok-number { color: #d19a66; }
+:root[data-theme="dark"] .editor-host .tok-propertyName { color: #61afef; }
+
+/* 수식 */
+.gb-math-inline { cursor: text; padding: 0 1px; }
+.gb-math-inline .katex { font-size: 1.05em; }
+.gb-math-block { cursor: text; text-align: center; padding: 6px 0; }
+.gb-math-block .katex-display { margin: 0.4em 0; }
+#print-root .math-block { text-align: center; margin: 0.8em 0; }
+
+/* 설정 › 마크업 */
+.mk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; }
+.mk-grid label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
