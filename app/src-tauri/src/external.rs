@@ -1,0 +1,336 @@
+//! 외부 폴더 · 파일 열기 — 컴퓨터 어디에 있든 .md·.markdown·.txt 파일을 **그 자리에서** 열고 고친다.
+//! (Ulysses ‘외부 폴더’와 같은 방식) 저장은 원자적 쓰기, 쓰는 중에는 비상 저널.
+
+use crate::ops::{e, s, AppState, SheetDoc, SheetRow, TreeNode, R};
+use geulbang_core::SheetInfo;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub const TEXT_EXTS: [&str; 4] = ["md", "markdown", "txt", "text"];
+
+pub fn is_text_file(p: &Path) -> bool {
+    p.extension()
+        .and_then(|x| x.to_str())
+        .is_some_and(|x| TEXT_EXTS.contains(&x.to_lowercase().as_str()))
+        && !p.is_dir()
+}
+
+fn ts(t: std::io::Result<std::time::SystemTime>) -> String {
+    let secs = t
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+fn journal_id(path: &str) -> String {
+    let h = Sha256::digest(path.as_bytes());
+    format!(
+        "ext-{}",
+        h.iter()
+            .take(12)
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    )
+}
+
+impl AppState {
+    fn folders_file(&self) -> PathBuf {
+        self.data.join("external-folders.json")
+    }
+
+    fn journal_map_file(&self) -> PathBuf {
+        self.data.join("external-journal.json")
+    }
+
+    /// 사이드바에 붙인 외부 폴더들
+    pub fn external_folders(&self) -> Vec<String> {
+        std::fs::read(self.folders_file())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn add_external(&self, folder: &str) -> R<()> {
+        let p = Path::new(folder);
+        if !p.is_dir() {
+            return Err("폴더를 찾을 수 없습니다".into());
+        }
+        let mut list = self.external_folders();
+        if !list.iter().any(|x| x == folder) {
+            list.push(folder.to_string());
+        }
+        geulbang_store::write_atomic(
+            &self.folders_file(),
+            serde_json::to_string(&list).map_err(e)?.as_bytes(),
+        )
+        .map_err(e)
+    }
+
+    pub fn remove_external(&self, folder: &str) -> R<()> {
+        let list: Vec<String> = self
+            .external_folders()
+            .into_iter()
+            .filter(|x| x != folder)
+            .collect();
+        geulbang_store::write_atomic(
+            &self.folders_file(),
+            serde_json::to_string(&list).map_err(e)?.as_bytes(),
+        )
+        .map_err(e)
+    }
+
+    /// 외부 폴더 나무 (하위 폴더 = 그룹, 숨김 폴더 제외)
+    pub fn external_tree(&self) -> Vec<TreeNode> {
+        fn walk(dir: &Path, depth: usize) -> TreeNode {
+            let mut children = Vec::new();
+            if depth < 6 {
+                if let Ok(rd) = std::fs::read_dir(dir) {
+                    let mut subs: Vec<PathBuf> = rd
+                        .flatten()
+                        .map(|e| e.path())
+                        .filter(|p| p.is_dir() && !hidden(p))
+                        .collect();
+                    subs.sort();
+                    children = subs.iter().map(|p| walk(p, depth + 1)).collect();
+                }
+            }
+            TreeNode {
+                path: s(dir),
+                name: dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| s(dir)),
+                icon: Some("folder".into()),
+                children,
+            }
+        }
+        self.external_folders()
+            .iter()
+            .map(|f| walk(Path::new(f), 0))
+            .collect()
+    }
+
+    /// 폴더 안 글 파일들 (`deep`이면 하위 폴더까지)
+    pub fn list_files(&self, dir: &str, deep: bool) -> R<Vec<SheetRow>> {
+        let mut out = Vec::new();
+        collect(Path::new(dir), deep, &mut out);
+        let mut rows = Vec::new();
+        for p in out {
+            if let Ok(doc) = self.load_file(&s(&p)) {
+                rows.push(self.row(&p, doc.info, &doc.text));
+            }
+        }
+        rows.sort_by(|a, b| b.modified.cmp(&a.modified));
+        Ok(rows)
+    }
+
+    pub fn load_file(&self, path: &str) -> R<SheetDoc> {
+        let p = Path::new(path);
+        let raw = std::fs::read(p).map_err(e)?;
+        let text = String::from_utf8_lossy(&raw)
+            .trim_start_matches('\u{feff}')
+            .replace("\r\n", "\n");
+        let meta = std::fs::metadata(p).map_err(e)?;
+        let info = SheetInfo {
+            id: path.to_string(),
+            created: ts(meta.created()),
+            modified: ts(meta.modified()),
+            order: String::new(),
+            keywords: vec![],
+            material: false,
+            favorite: false,
+            goal: None,
+        };
+        Ok(SheetDoc {
+            path: path.into(),
+            info,
+            text,
+        })
+    }
+
+    /// 파일 그 자리에 저장 (저널 → 원자적 쓰기 → 저널 지움)
+    pub fn save_file(&self, path: &str, text: &str) -> R<SheetRow> {
+        let old = self.load_file(path).map(|d| d.text).unwrap_or_default();
+        if old != text {
+            let jid = journal_id(path);
+            let mut map: BTreeMap<String, String> = std::fs::read(self.journal_map_file())
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            if map.insert(jid.clone(), path.to_string()).is_none() {
+                geulbang_store::write_atomic(
+                    &self.journal_map_file(),
+                    serde_json::to_string(&map).map_err(e)?.as_bytes(),
+                )
+                .map_err(e)?;
+            }
+            self.journal.record(&jid, text).map_err(e)?;
+            geulbang_store::write_atomic(Path::new(path), text.as_bytes()).map_err(e)?;
+            self.journal.clear(&jid).map_err(e)?;
+        }
+        let doc = self.load_file(path)?;
+        Ok(self.row(Path::new(path), doc.info, &doc.text))
+    }
+
+    pub(crate) fn recover_external(&self, jid: &str, text: &str) -> R<()> {
+        let map: BTreeMap<String, String> = std::fs::read(self.journal_map_file())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        if let Some(path) = map.get(jid) {
+            geulbang_store::write_atomic(Path::new(path), text.as_bytes()).map_err(e)?;
+        }
+        self.journal.clear(jid).map_err(e)
+    }
+
+    /// 외부 폴더에 새 글 파일 (“새 글.md”, 겹치면 번호)
+    pub fn new_file(&self, dir: &str, text: &str) -> R<SheetRow> {
+        let d = Path::new(dir);
+        let mut n = 1;
+        let mut p = d.join("새 글.md");
+        while p.exists() {
+            n += 1;
+            p = d.join(format!("새 글 {n}.md"));
+        }
+        geulbang_store::write_atomic(&p, text.as_bytes()).map_err(e)?;
+        let doc = self.load_file(&s(&p))?;
+        Ok(self.row(&p, doc.info, &doc.text))
+    }
+
+    /// 외부 파일 지우기 = 라이브러리 휴지통으로 옮기기 (원래 자리 기록)
+    pub fn trash_file(&self, path: &str) -> R<()> {
+        let p = Path::new(path);
+        let to_dir = self
+            .lib
+            .root()
+            .join("trash")
+            .join(format!("file-{}", geulbang_core::new_id()));
+        std::fs::create_dir_all(&to_dir).map_err(e)?;
+        let to = to_dir.join(p.file_name().ok_or("잘못된 파일")?);
+        if std::fs::rename(p, &to).is_err() {
+            std::fs::copy(p, &to).map_err(e)?;
+            std::fs::remove_file(p).map_err(e)?;
+        }
+        geulbang_store::write_atomic(&to_dir.join(".origin-path"), path.as_bytes()).map_err(e)
+    }
+
+    /// 파일 열기: 그 파일이 있는 폴더를 외부 폴더로 붙이고 파일 경로를 돌려준다
+    pub fn open_file(&self, file: &str) -> R<String> {
+        let p = Path::new(file);
+        if !is_text_file(p) {
+            return Err("마크다운(.md)·텍스트(.txt) 파일만 열 수 있습니다".into());
+        }
+        let folder = p.parent().ok_or("잘못된 파일")?;
+        let covered = self.external_folders().iter().any(|f| p.starts_with(f));
+        if !covered {
+            self.add_external(&s(folder))?;
+        }
+        Ok(file.into())
+    }
+
+    /// 외부 파일 → 라이브러리 문서함으로 복사해 가져오기
+    pub fn import_to_inbox(&self, file: &str) -> R<SheetRow> {
+        self.import_file(Path::new(file))
+    }
+}
+
+fn hidden(p: &Path) -> bool {
+    p.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with('.'))
+}
+
+fn collect(dir: &Path, deep: bool, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for en in rd.flatten() {
+        let p = en.path();
+        if hidden(&p) {
+            continue;
+        }
+        if p.is_dir() {
+            if deep {
+                collect(&p, deep, out);
+            }
+        } else if is_text_file(&p) {
+            out.push(p);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_folder_flow() {
+        let t = tempfile::tempdir().unwrap();
+        let st = AppState::open(t.path().join("lib"), t.path().join("data")).unwrap();
+        let docs = t.path().join("내 문서");
+        std::fs::create_dir_all(docs.join("소설")).unwrap();
+        std::fs::write(docs.join("메모.md"), "\u{feff}# 메모\r\n첫 줄").unwrap();
+        std::fs::write(docs.join("소설/1장.md"), "# 1장").unwrap();
+        std::fs::write(docs.join("그림.png"), "x").unwrap();
+        // 파일 열기 → 폴더가 붙음
+        let f = s(&docs.join("메모.md"));
+        st.open_file(&f).unwrap();
+        assert_eq!(st.external_folders(), vec![s(&docs)]);
+        let tree = st.external_tree();
+        assert_eq!(tree[0].children[0].name, "소설");
+        assert_eq!(st.list_files(&s(&docs), false).unwrap().len(), 1);
+        assert_eq!(st.list_files(&s(&docs), true).unwrap().len(), 2);
+        // 그 자리에서 읽고 고치기 (BOM·CRLF 정리)
+        assert_eq!(st.load(&f).unwrap().text, "# 메모\n첫 줄");
+        let row = st.save(&f, "# 메모\n고친 줄").unwrap();
+        assert_eq!(row.title, "메모");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "# 메모\n고친 줄");
+        assert!(st.journal.pending().unwrap().is_empty());
+        // 새 글·지우기
+        let n = st.new_file(&s(&docs), "새로").unwrap();
+        assert!(n.path.ends_with("새 글.md"));
+        st.trash_file(&n.path).unwrap();
+        assert!(!Path::new(&n.path).exists());
+        // 가져오기 (복사)
+        let imported = st.import_to_inbox(&f).unwrap();
+        assert_eq!(st.load(&imported.path).unwrap().text, "# 메모\n고친 줄");
+        st.remove_external(&s(&docs)).unwrap();
+        assert!(st.external_folders().is_empty());
+    }
+
+    #[test]
+    fn external_journal_recovery() {
+        let t = tempfile::tempdir().unwrap();
+        let (lib, data) = (t.path().join("lib"), t.path().join("data"));
+        let f = t.path().join("a.md");
+        std::fs::write(&f, "처음").unwrap();
+        {
+            let st = AppState::open(lib.clone(), data.clone()).unwrap();
+            st.save(&s(&f), "둘째").unwrap();
+            // 다음 저장 도중 꺼짐: 저널만 남김
+            let jid = journal_id(&s(&f));
+            st.journal.record(&jid, "쓰던 글").unwrap();
+        }
+        let _st = AppState::open(lib, data).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "쓰던 글");
+    }
+}

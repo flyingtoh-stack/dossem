@@ -87,7 +87,33 @@ export interface Api {
   goalView(path: string): Promise<GoalView | null>;
   splitSheet(path: string, at: number): Promise<SheetRow>;
   mergeSheets(paths: string[]): Promise<SheetRow>;
+  // 외부 폴더·파일 (마크다운 문서 그 자리에서 열고 고치기)
+  externalTree(): Promise<TreeNode[]>;
+  addExternal(folder: string): Promise<void>;
+  removeExternal(folder: string): Promise<void>;
+  listFiles(dir: string, deep: boolean): Promise<SheetRow[]>;
+  newFile(dir: string, text?: string): Promise<SheetRow>;
+  trashFile(path: string): Promise<void>;
+  openFile(path: string): Promise<string>;
+  importToInbox(path: string): Promise<SheetRow>;
+  pickFolder(): Promise<string | null>;
+  pickFiles(): Promise<string[]>;
+  // 업데이트
+  appVersion(): Promise<string>;
+  checkUpdate(): Promise<UpdateInfo>;
+  installUpdate(assetUrl: string, shaUrl: string): Promise<void>;
 }
+
+export interface UpdateInfo {
+  current: string;
+  latest: string | null;
+  available: boolean;
+  notes: string;
+  assetUrl: string | null;
+  shaUrl: string | null;
+}
+
+export const isTextFile = (p: string) => /\.(md|markdown|txt|text)$/i.test(p);
 
 const tauriApi: Api = {
   libraryTree: () => invoke('library_tree'),
@@ -115,6 +141,27 @@ const tauriApi: Api = {
   goalView: (path) => invoke('goal_view', { path }),
   splitSheet: (path, at) => invoke('split_sheet', { path, at }),
   mergeSheets: (paths) => invoke('merge_sheets', { paths }),
+  externalTree: () => invoke('external_tree'),
+  addExternal: (folder) => invoke('add_external', { folder }),
+  removeExternal: (folder) => invoke('remove_external', { folder }),
+  listFiles: (dir, deep) => invoke('list_files', { dir, deep }),
+  newFile: (dir, text) => invoke('new_file', { dir, text: text ?? null }),
+  trashFile: (path) => invoke('trash_file', { path }),
+  openFile: (path) => invoke('open_file', { path }),
+  importToInbox: (path) => invoke('import_to_inbox', { path }),
+  pickFolder: async () => {
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const r = await open({ directory: true, multiple: false, title: '마크다운 폴더 고르기' });
+    return typeof r === 'string' ? r : null;
+  },
+  pickFiles: async () => {
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const r = await open({ multiple: true, title: '열 문서 고르기', filters: [{ name: '마크다운·텍스트', extensions: ['md', 'markdown', 'txt', 'text'] }] });
+    return Array.isArray(r) ? r : typeof r === 'string' ? [r] : [];
+  },
+  appVersion: () => invoke('app_version'),
+  checkUpdate: () => invoke('check_update'),
+  installUpdate: (assetUrl, shaUrl) => invoke('install_update', { assetUrl, shaUrl }),
 };
 
 // ---------- 브라우저 미리보기용 메모리 흉내 ----------
@@ -226,6 +273,21 @@ function memoryApi(): Api {
       n2.order = s.order + 0.5;
       return row(n2);
     },
+    externalTree: async () => [],
+    addExternal: async () => {},
+    removeExternal: async () => {},
+    listFiles: async () => [],
+    newFile: async () => {
+      throw new Error('미리보기에서는 파일을 만들 수 없습니다');
+    },
+    trashFile: async () => {},
+    openFile: async (p) => p,
+    importToInbox: async () => row(add(tree.inbox, '')),
+    pickFolder: async () => null,
+    pickFiles: async () => [],
+    appVersion: async () => '미리보기',
+    checkUpdate: async () => ({ current: '미리보기', latest: null, available: false, notes: '', assetUrl: null, shaUrl: null }),
+    installUpdate: async () => {},
     mergeSheets: async (paths) => {
       const [first, ...rest] = paths.map(get);
       first.text = [first.text.trimEnd(), ...rest.map((r) => r.text.trimStart())].join('\n\n');

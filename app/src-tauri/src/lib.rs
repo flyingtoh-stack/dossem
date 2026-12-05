@@ -1,8 +1,10 @@
 //! 글방 v2 — Tauri 껍데기. 명령은 `ops`의 함수를 부르기만 한다.
 
+pub mod external;
 pub mod ops;
+pub mod updater;
 
-use ops::{AppState, Found, LibraryTree, SheetDoc, SheetRow, R};
+use ops::{AppState, Found, LibraryTree, SheetDoc, SheetRow, TreeNode, R};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use tauri::Emitter;
 use tauri::{Manager, State};
@@ -110,6 +112,70 @@ fn merge_sheets(st: State<AppState>, paths: Vec<String>) -> R<SheetRow> {
     st.merge(&paths)
 }
 #[tauri::command]
+fn external_tree(st: State<AppState>) -> Vec<TreeNode> {
+    st.external_tree()
+}
+#[tauri::command]
+fn add_external(st: State<AppState>, folder: String) -> R<()> {
+    st.add_external(&folder)
+}
+#[tauri::command]
+fn remove_external(st: State<AppState>, folder: String) -> R<()> {
+    st.remove_external(&folder)
+}
+#[tauri::command]
+fn list_files(st: State<AppState>, dir: String, deep: bool) -> R<Vec<SheetRow>> {
+    st.list_files(&dir, deep)
+}
+#[tauri::command]
+fn new_file(st: State<AppState>, dir: String, text: Option<String>) -> R<SheetRow> {
+    st.new_file(&dir, text.as_deref().unwrap_or(""))
+}
+#[tauri::command]
+fn trash_file(st: State<AppState>, path: String) -> R<()> {
+    st.trash_file(&path)
+}
+#[tauri::command]
+fn open_file(st: State<AppState>, path: String) -> R<String> {
+    st.open_file(&path)
+}
+#[tauri::command]
+fn import_to_inbox(st: State<AppState>, path: String) -> R<SheetRow> {
+    st.import_to_inbox(&path)
+}
+#[tauri::command]
+fn app_version(app: tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle) -> R<updater::UpdateInfo> {
+    let v = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || updater::check(&v))
+        .await
+        .map_err(|e| e.to_string())?
+}
+/// 새 버전 받기 → 확인 → 바꿔치기 → 다시 시작
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, asset_url: String, sha_url: String) -> R<()> {
+    let bundle = updater::current_bundle()
+        .ok_or("응용 프로그램 폴더의 글방 v2 앱에서만 업데이트할 수 있습니다")?;
+    let work = std::env::temp_dir().join("geulbang-update");
+    let b2 = bundle.clone();
+    tauri::async_runtime::spawn_blocking(move || -> R<()> {
+        let new_app = updater::download_and_unpack(&asset_url, &sha_url, &work)?;
+        updater::swap(&b2, &new_app)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    std::process::Command::new("open")
+        .arg("-n")
+        .arg(&bundle)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    app.exit(0);
+    Ok(())
+}
+#[tauri::command]
 fn backup_now(st: State<AppState>) -> R<()> {
     st.backup_now()
 }
@@ -119,7 +185,10 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let docs = app.path().document_dir()?;
+            let docs = app
+                .path()
+                .document_dir()
+                .or_else(|_| app.path().home_dir().map(|h| h.join("Documents")))?;
             let data = app.path().app_data_dir()?;
             let state = AppState::open(docs.join("글방 라이브러리"), data)
                 .map_err(std::io::Error::other)?;
@@ -154,7 +223,18 @@ pub fn run() {
             goal_view,
             split_sheet,
             merge_sheets,
-            backup_now
+            backup_now,
+            app_version,
+            check_update,
+            install_update,
+            external_tree,
+            add_external,
+            remove_external,
+            list_files,
+            new_file,
+            trash_file,
+            open_file,
+            import_to_inbox
         ])
         .build(tauri::generate_context!())
         .expect("글방 v2를 시작하지 못했습니다");
@@ -165,8 +245,9 @@ pub fn run() {
         if let tauri::RunEvent::Opened { urls } = &event {
             for url in urls {
                 if let Ok(path) = url.to_file_path() {
-                    if let Ok(row) = handle.state::<AppState>().import_file(&path) {
-                        let _ = handle.emit("sheet-imported", row.path);
+                    let p = path.to_string_lossy().into_owned();
+                    if let Ok(opened) = handle.state::<AppState>().open_file(&p) {
+                        let _ = handle.emit("file-opened", opened);
                     }
                 }
             }

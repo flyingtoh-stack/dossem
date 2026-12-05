@@ -1,28 +1,66 @@
-// 글방 v2 화면: 라이브러리 │ 시트 목록 │ 에디터 │ 대시보드 — 첫 화면은 ‘메모’와 ‘프로젝트’ 두 묶음만.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, inTauri, type Goal, type GoalView, type LibraryTree, type SheetRow, type TreeNode, type ProjectView } from './api';
+// 글방 v2 화면 — Ulysses와 같은 배치: 라이브러리 │ 시트 목록 │ 에디터 │ 대시보드.
+// 아직 동작하지 않는 기능은 보라색 점선(‘준비 중’)으로 보이고, 누르면 어느 단계에서 만들지 알려 준다.
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { api, inTauri, isTextFile, type Goal, type GoalView, type LibraryTree, type SheetRow, type TreeNode, type ProjectView, type UpdateInfo } from './api';
 import { Editor, type EditorHandle, type EditorPrefs } from './Editor';
 import { Palette, MARKUPS } from './Palette';
 import type { Line, Stats } from './markup';
 
 type Panes = 3 | 2 | 1;
-type Place = { kind: 'group'; path: string; name: string; deep?: boolean } | { kind: 'trash'; path: string; name: string };
+type Place =
+  | { kind: 'group'; path: string; name: string; deep?: boolean }
+  | { kind: 'trash'; path: string; name: string }
+  | { kind: 'external'; path: string; name: string; deep?: boolean };
 
 const PREFS_KEY = 'gb.prefs.v1';
 interface Prefs extends EditorPrefs {
   fontSize: number;
   lineWidth: number;
   theme: 'system' | 'light' | 'dark';
+  counter: 'chars' | 'words' | 'pages';
+  dashParts: Record<string, boolean>;
 }
-const DEFAULT_PREFS: Prefs = { highlight: 'off', marker: false, fixed: 'off', fontSize: 17, lineWidth: 38, theme: 'system' };
+const DEFAULT_PREFS: Prefs = {
+  highlight: 'off',
+  marker: false,
+  fixed: 'off',
+  fontSize: 17,
+  lineWidth: 38,
+  theme: 'system',
+  counter: 'chars',
+  dashParts: { progress: true, dates: false, keywords: true, outline: true, links: true, footnotes: true, media: true, annotations: true },
+};
 
 function loadPrefs(): Prefs {
   try {
-    return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') };
+    const v = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}');
+    return { ...DEFAULT_PREFS, ...v, dashParts: { ...DEFAULT_PREFS.dashParts, ...(v.dashParts ?? {}) } };
   } catch {
     return DEFAULT_PREFS;
   }
 }
+
+/** 준비 중 기능 → 만들 단계 */
+const TODO_STAGE: Record<string, string> = {
+  '쓰기 도구(AI)': 'M7 교정·AI',
+  발행: 'M7 발행 (WordPress·Ghost·Micro.blog)',
+  '프로젝트 통계': 'M4 대시보드',
+  '프로젝트 메뉴': 'M3 정리',
+  '유입 링크': 'M4 대시보드',
+  책갈피: 'M4 대시보드',
+  표: 'M5 표 편집기',
+  노트: 'M4 대시보드',
+  첨부파일: 'M4 대시보드',
+  '그림 붙이기': 'M4 대시보드',
+  '만든 날 고치기': 'M4 대시보드',
+  필터: 'M3 정리',
+  'PDF 내보내기': 'M5 내보내기',
+  'DOCX 내보내기': 'M5 내보내기',
+  'ePub 내보내기': 'M5 내보내기',
+  'iCloud 동기화': 'M8 동기화·iPad',
+  템플릿: 'M3 정리',
+  '쓰기 기록 그래프': 'M4 대시보드',
+};
 
 function fmtDate(iso: string) {
   const d = new Date(iso);
@@ -30,19 +68,19 @@ function fmtDate(iso: string) {
   const today = new Date();
   return d.toDateString() === today.toDateString() ? d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' });
 }
-
-function mmss(sec: number) {
-  return sec < 60 ? `${sec}초` : `${Math.round(sec / 60)}분`;
-}
+const mmss = (sec: number) => (sec < 60 ? `${sec}초` : `${Math.round(sec / 60)}분`);
 
 export function App() {
   const [tree, setTree] = useState<LibraryTree | null>(null);
+  const [ext, setExt] = useState<TreeNode[]>([]);
   const [place, setPlace] = useState<Place | null>(null);
   const [project, setProject] = useState<ProjectView | null>(null);
   const [rows, setRows] = useState<SheetRow[]>([]);
   const [current, setCurrent] = useState<{ path: string; text: string } | null>(null);
   const [panes, setPanes] = useState<Panes>(3);
   const [dash, setDash] = useState(false);
+  const [dashTab, setDashTab] = useState<'overview' | 'progress' | 'outline' | 'media' | 'notes'>('overview');
+  const [dashMenu, setDashMenu] = useState(false);
   const [hideUI, setHideUI] = useState(false);
   const [stats, setStats] = useState<Stats | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
@@ -53,10 +91,15 @@ export function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [filter, setFilter] = useState('');
+  const [filterOn, setFilterOn] = useState(false);
   const [toast, setToast] = useState('');
-  const [collapsed, setCollapsed] = useState<{ memo: boolean; projects: boolean }>({ memo: false, projects: false });
+  const [errors, setErrors] = useState<string[]>([]);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [picked, setPicked] = useState<string[]>([]);
   const [goalView, setGoalView] = useState<GoalView | null>(null);
+  const [version, setVersion] = useState('');
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [updating, setUpdating] = useState<'idle' | 'checking' | 'installing'>('idle');
   const [sort, setSort] = useState<Record<string, 'manual' | 'modified' | 'created' | 'title'>>(() => {
     try {
       return JSON.parse(localStorage.getItem('gb.sort.v1') ?? '{}');
@@ -64,12 +107,27 @@ export function App() {
       return {};
     }
   });
+  const back = useRef<string[]>([]);
+  const fwd = useRef<string[]>([]);
   const editor = useRef<EditorHandle>(null);
 
   const say = (m: string) => {
     setToast(m);
-    window.setTimeout(() => setToast(''), 2600);
+    window.setTimeout(() => setToast(''), 2800);
   };
+  const todo = (name: string) => say(`‘${name}’은(는) 준비 중입니다 — ${TODO_STAGE[name] ?? '다음 단계'}에서 만듭니다`);
+
+  // 어떤 오류든 화면 아래에 보이게 (Mac에서만 나는 문제를 찾기 위해)
+  useEffect(() => {
+    const onErr = (e: ErrorEvent) => setErrors((x) => [...x.slice(-4), String(e.message || e.error)]);
+    const onRej = (e: PromiseRejectionEvent) => setErrors((x) => [...x.slice(-4), String(e.reason?.message ?? e.reason)]);
+    window.addEventListener('error', onErr);
+    window.addEventListener('unhandledrejection', onRej);
+    return () => {
+      window.removeEventListener('error', onErr);
+      window.removeEventListener('unhandledrejection', onRej);
+    };
+  }, []);
 
   useEffect(() => {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -79,47 +137,79 @@ export function App() {
   }, [prefs]);
 
   const reloadTree = useCallback(async () => {
-    const t = await api.libraryTree();
+    const [t, x] = await Promise.all([api.libraryTree(), api.externalTree()]);
     setTree(t);
+    setExt(x);
     return t;
   }, []);
 
-  const reloadRows = useCallback(async (p: Place | null = place) => {
-    if (!p) return;
-    setRows(await api.listSheets(p.path, p.kind === 'group' && !!p.deep));
-  }, [place]);
+  const reloadRows = useCallback(
+    async (p: Place | null = place) => {
+      if (!p) return;
+      setRows(p.kind === 'external' ? await api.listFiles(p.path, !!p.deep) : await api.listSheets(p.path, p.kind === 'group' && !!p.deep));
+    },
+    [place],
+  );
 
-  // 첫 화면: 문서함
+  // 첫 화면: 문서함 + 버전 + 업데이트 확인(조용히)
   useEffect(() => {
     void reloadTree().then((t) => setPlace({ kind: 'group', path: t.inbox, name: '문서함' }));
+    void api.appVersion().then(setVersion);
+    if (inTauri)
+      void api
+        .checkUpdate()
+        .then(setUpdate)
+        .catch(() => {});
   }, [reloadTree]);
 
   useEffect(() => {
     void reloadRows();
   }, [reloadRows]);
 
-  // Finder에서 연 .md 파일
+  const open = async (path: string, fromHistory = false) => {
+    await editor.current?.flush();
+    const d = await api.loadSheet(path);
+    if (!fromHistory && current && current.path !== path) {
+      back.current.push(current.path);
+      fwd.current = [];
+    }
+    setCurrent({ path: d.path, text: d.text });
+  };
+
+  const goBack = () => {
+    const p = back.current.pop();
+    if (!p || !current) return;
+    fwd.current.push(current.path);
+    void open(p, true);
+  };
+  const goFwd = () => {
+    const p = fwd.current.pop();
+    if (!p || !current) return;
+    back.current.push(current.path);
+    void open(p, true);
+  };
+
+  const openExternalFile = async (file: string) => {
+    try {
+      await api.openFile(file);
+      await reloadTree();
+      const dir = file.replace(/[/\\][^/\\]+$/, '');
+      setPlace({ kind: 'external', path: dir, name: dir.split(/[/\\]/).pop() ?? dir });
+      await open(file);
+    } catch (e) {
+      say(String(e));
+    }
+  };
+
+  // Finder에서 연 .md 파일 → 그 자리에서 열기
+  const openExtRef = useRef(openExternalFile);
+  openExtRef.current = openExternalFile;
   useEffect(() => {
     if (!inTauri) return;
     let off: (() => void) | undefined;
-    void import('@tauri-apps/api/event').then(({ listen }) =>
-      listen<string>('sheet-imported', (e) => {
-        void reloadTree().then((t) => {
-          setPlace({ kind: 'group', path: t.inbox, name: '문서함' });
-          void open(e.payload);
-          say('파일을 문서함으로 가져왔습니다');
-        });
-      }).then((f) => (off = f)),
-    );
+    void import('@tauri-apps/api/event').then(({ listen }) => listen<string>('file-opened', (e) => void openExtRef.current(e.payload)).then((f) => (off = f)));
     return () => off?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const open = async (path: string) => {
-    await editor.current?.flush();
-    const d = await api.loadSheet(path);
-    setCurrent({ path: d.path, text: d.text });
-  };
 
   const save = useCallback(async (path: string, text: string) => {
     try {
@@ -133,16 +223,20 @@ export function App() {
   const newSheet = async () => {
     if (!place || place.kind === 'trash') return say('그룹을 먼저 고르세요');
     await editor.current?.flush();
-    const r = await api.newSheet(place.path);
-    setRows((rs) => [r, ...rs]);
-    setCurrent({ path: r.path, text: '' });
+    try {
+      const r = place.kind === 'external' ? await api.newFile(place.path) : await api.newSheet(place.path);
+      setRows((rs) => [r, ...rs]);
+      if (current) back.current.push(current.path);
+      setCurrent({ path: r.path, text: '' });
+    } catch (e) {
+      say(String(e));
+    }
   };
 
   const newGroup = async () => {
     const name = window.prompt('새 그룹 이름');
     if (!name?.trim() || !tree) return;
-    const parent = project ? project.main : tree.notes;
-    await api.newGroup(parent, name);
+    await api.newGroup(project ? project.main : tree.notes, name);
     const t = await reloadTree();
     if (project) setProject(t.projects.find((p) => p.path === project.path) ?? null);
   };
@@ -154,17 +248,34 @@ export function App() {
     await reloadTree();
   };
 
+  const addFolder = async () => {
+    const f = await api.pickFolder();
+    if (!f) return;
+    await api.addExternal(f);
+    await reloadTree();
+    setPlace({ kind: 'external', path: f, name: f.split(/[/\\]/).pop() ?? f });
+    say('폴더를 붙였습니다 — 안의 .md 파일을 그 자리에서 고칩니다');
+  };
+
+  const openFiles = async () => {
+    const fs = await api.pickFiles();
+    if (fs.length) await openExternalFile(fs[0]);
+  };
+
   const trashCurrent = async () => {
     if (!current) return;
     await editor.current?.flush();
-    await api.trashSheet(current.path);
+    if (isTextFile(current.path)) {
+      if (!window.confirm('이 파일을 글방 휴지통으로 옮길까요?')) return;
+      await api.trashFile(current.path);
+    } else await api.trashSheet(current.path);
     setCurrent(null);
     await reloadRows();
     say('휴지통으로 옮겼습니다');
   };
 
   const toggleFlag = async (k: 'material' | 'favorite') => {
-    if (!current) return;
+    if (!current || isTextFile(current.path)) return;
     const r = rows.find((x) => x.path === current.path);
     const updated = await api.setFlags(current.path, { [k]: !(r?.[k] ?? false) });
     setRows((rs) => rs.map((x) => (x.path === updated.path ? updated : x)));
@@ -176,49 +287,34 @@ export function App() {
     if (!paths.length) return say('내보낼 시트가 없습니다');
     const title = scope === 'sheet' ? (rows.find((r) => r.path === current?.path)?.title ?? '글') : (place?.name ?? '글');
     const content = await api.exportSheets(paths, format, title);
-    const ok = await api.saveFileAs(content, `${title}.${format}`, format);
-    if (ok) say('내보냈습니다');
+    if (await api.saveFileAs(content, `${title}.${format}`, format)) say('내보냈습니다');
     setExportOpen(false);
   };
 
-  // 단축키 (Ulysses와 같은 키)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      const mod = e.metaKey || e.ctrlKey;
-      if (e.key === 'Escape') {
-        if (palette || settings || exportOpen) {
-          setPalette(null);
-          setSettings(false);
-          setExportOpen(false);
-        } else if (hideUI) setHideUI(false);
-        return;
-      }
-      if (!mod) return;
-      const k = e.key.toLowerCase();
-      const hit = (f: () => void) => {
-        e.preventDefault();
-        f();
-      };
-      if (k === '1') hit(() => (setPanes(3), setHideUI(false)));
-      else if (k === '2') hit(() => (setPanes(2), setHideUI(false)));
-      else if (k === '3') hit(() => setPanes(1));
-      else if (k === '4') hit(() => setDash((d) => !d));
-      else if (k === '.') hit(() => setHideUI((h) => !h));
-      else if (k === 'n' && !e.shiftKey) hit(() => void newSheet());
-      else if (k === 'o') hit(() => setPalette('open'));
-      else if (k === 'f' && e.shiftKey) hit(() => setPalette('search'));
-      else if (k === '9') hit(() => setPalette('markup'));
-      else if (k === 'e' && e.shiftKey) hit(() => setExportOpen(true));
-      else if (k === 'b' && current) hit(() => editor.current?.wrap('**'));
-      else if (k === 'i' && current) hit(() => editor.current?.wrap('_'));
-      else if (k === 'k' && current) hit(() => editor.current?.wrap('[', '](https://)'));
-      else if (k === ',') hit(() => setSettings((s) => !s));
-      else if (k === 'j' && picked.length > 1) hit(() => void mergePicked());
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  });
+  const checkUpdate = async () => {
+    setUpdating('checking');
+    try {
+      const u = await api.checkUpdate();
+      setUpdate(u);
+      if (!u.available) say(`최신 버전입니다 (${u.current})`);
+    } catch (e) {
+      say(String(e));
+    } finally {
+      setUpdating('idle');
+    }
+  };
+
+  const installUpdate = async () => {
+    if (!update?.assetUrl || !update.shaUrl) return;
+    await editor.current?.flush();
+    setUpdating('installing');
+    try {
+      await api.installUpdate(update.assetUrl, update.shaUrl);
+    } catch (e) {
+      setUpdating('idle');
+      say(String(e));
+    }
+  };
 
   const sortMode = (place && sort[place.path]) || 'manual';
   const visibleRows = useMemo(() => {
@@ -237,9 +333,8 @@ export function App() {
     localStorage.setItem('gb.sort.v1', JSON.stringify(next));
   };
 
-  // 목표 상태 (시트가 바뀌거나 저장될 때)
   useEffect(() => {
-    if (!current) return setGoalView(null);
+    if (!current || isTextFile(current.path)) return setGoalView(null);
     void api.goalView(current.path).then(setGoalView);
   }, [current, rows]);
 
@@ -263,113 +358,271 @@ export function App() {
     say('커서 자리에서 나눴습니다');
   };
 
-  const outline = useMemo(() => lines.filter((l) => l.k.t === 'heading'), [lines]);
+  // 단축키 (Ulysses와 같은 키)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (e.key === 'Escape') {
+        if (palette || settings || exportOpen || dashMenu) {
+          setPalette(null);
+          setSettings(false);
+          setExportOpen(false);
+          setDashMenu(false);
+        } else if (hideUI) setHideUI(false);
+        return;
+      }
+      if (!mod) return;
+      const k = e.key.toLowerCase();
+      const hit = (f: () => void) => {
+        e.preventDefault();
+        f();
+      };
+      if (k === '1') hit(() => (setPanes(3), setHideUI(false)));
+      else if (k === '2') hit(() => (setPanes(2), setHideUI(false)));
+      else if (k === '3') hit(() => setPanes(1));
+      else if (k === '4') hit(() => setDash((d) => !d));
+      else if (k === '.') hit(() => setHideUI((h) => !h));
+      else if (k === 'n' && !e.shiftKey) hit(() => void newSheet());
+      else if (k === 'o' && e.shiftKey) hit(() => void openFiles());
+      else if (k === 'o') hit(() => setPalette('open'));
+      else if (k === 'f' && e.shiftKey) hit(() => setPalette('search'));
+      else if (k === '9') hit(() => setPalette('markup'));
+      else if (k === 'e' && e.shiftKey) hit(() => setExportOpen(true));
+      else if (k === 'b' && current) hit(() => editor.current?.wrap('**'));
+      else if (k === 'i' && current) hit(() => editor.current?.wrap('_'));
+      else if (k === 'k' && current) hit(() => editor.current?.wrap('[', '](https://)'));
+      else if (k === ',') hit(() => setSettings((s) => !s));
+      else if (k === 'j' && picked.length > 1) hit(() => void mergePicked());
+      else if (k === '[') hit(goBack);
+      else if (k === ']') hit(goFwd);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  });
+
+  // 대시보드용: 문서 안 항목들
+  const items = useMemo(() => {
+    const pickK = (k: string) => lines.flatMap((l) => l.i.filter((m) => m.k === k).map((m) => ({ at: m.ts, text: docText.slice(m.ts, m.te), extra: m.xs != null && m.xe != null ? docText.slice(m.xs, m.xe) : '' })));
+    return {
+      headings: lines.filter((l) => l.k.t === 'heading').map((h) => ({ at: h.cs, level: h.k.level ?? 1, text: docText.slice(h.cs, h.e).replace(/[*_:|+`]/g, '') })),
+      links: pickK('link'),
+      images: pickK('image'),
+      footnotes: pickK('footnote'),
+      notes: [...pickK('comment'), ...pickK('annotation'), ...pickK('mark'), ...pickK('delete')],
+      commentBlocks: lines.filter((l) => l.k.t === 'commentBlock').map((l) => ({ at: l.cs, text: docText.slice(l.cs, l.e), extra: '' })),
+    };
+  }, [lines, docText]);
+
   const currentRow = rows.find((r) => r.path === current?.path);
   const showLib = !hideUI && panes === 3;
   const showList = !hideUI && panes >= 2;
-  const showDash = !hideUI && dash;
+  const showDash = !hideUI && dash && !!current;
+  const isFile = !!current && isTextFile(current.path);
+  const counterText = stats ? (prefs.counter === 'chars' ? `${stats.chars.toLocaleString()} 글자` : prefs.counter === 'words' ? `${stats.words.toLocaleString()} 어절` : `원고지 ${stats.manuscriptPages}매`) : '';
 
   const pick = (p: Place) => {
     setPlace(p);
     setFilter('');
+    setPicked([]);
   };
 
-  const Tree = ({ nodes, depth }: { nodes: TreeNode[]; depth: number }) => (
+  const Tree = ({ nodes, depth, kind }: { nodes: TreeNode[]; depth: number; kind: 'group' | 'external' }) => (
     <>
       {nodes.map((n) => (
         <div key={n.path}>
-          <button className={`row${place?.path === n.path ? ' sel' : ''}`} style={{ paddingLeft: 12 + depth * 14 }} onClick={() => pick({ kind: 'group', path: n.path, name: n.name })}>
-            <span className="ico">▢</span>
-            {n.name}
+          <button className={`row${place?.path === n.path ? ' sel' : ''}`} style={{ paddingLeft: 10 + depth * 14 }} onClick={() => pick({ kind, path: n.path, name: n.name })}>
+            <Ico name={kind === 'external' ? 'folder' : 'doc'} />
+            <span className="nm">{n.name}</span>
           </button>
-          {n.children.length > 0 && <Tree nodes={n.children} depth={depth + 1} />}
+          {n.children.length > 0 && <Tree nodes={n.children} depth={depth + 1} kind={kind} />}
         </div>
       ))}
+    </>
+  );
+
+  const Section = ({ id, title, children, extra }: { id: string; title: string; children: ReactNode; extra?: ReactNode }) => (
+    <>
+      <div className="section">
+        <span onClick={() => setCollapsed((c) => ({ ...c, [id]: !c[id] }))}>{title}</span>
+        <span className="sec-tools">
+          {extra}
+          <button className="chev" onClick={() => setCollapsed((c) => ({ ...c, [id]: !c[id] }))} aria-label={collapsed[id] ? '펼치기' : '접기'}>
+            {collapsed[id] ? '›' : '⌄'}
+          </button>
+        </span>
+      </div>
+      {!collapsed[id] && children}
     </>
   );
 
   return (
     <div className={`app${hideUI ? ' hide-ui' : ''}`} data-panes={panes}>
       <div className="titlebar" data-tauri-drag-region />
+
       {showLib && tree && (
         <aside className="lib" aria-label="라이브러리">
+          <div className="lib-top" data-tauri-drag-region>
+            <span className="grow" data-tauri-drag-region />
+            {project && (
+              <button className="tb" title="라이브러리로" onClick={() => (setProject(null), pick({ kind: 'group', path: tree.inbox, name: '문서함' }))}>
+                «
+              </button>
+            )}
+            <button className="tb" title="새 그룹" onClick={() => void newGroup()}>
+              <Ico name="newgroup" />
+            </button>
+            <button className="tb" title="사이드바 숨기기 (⌘2)" onClick={() => setPanes(2)}>
+              <Ico name="sidebar" />
+            </button>
+          </div>
+
           {project ? (
             <>
-              <button className="back" onClick={() => (setProject(null), pick({ kind: 'group', path: tree.inbox, name: '문서함' }))}>
-                ‹ 라이브러리
-              </button>
-              <div className="section">{project.name}</div>
+              <div className="proj-head">
+                <h1>{project.name}</h1>
+                <Todo name="프로젝트 통계" onTodo={todo}>
+                  <span className="proj-goal">◎ 프로젝트 목표</span>
+                </Todo>
+                <div className="proj-tools">
+                  <Todo name="쓰기 기록 그래프" onTodo={todo}>
+                    <span>↗</span>
+                  </Todo>
+                  <button title="내보내기 (⇧⌘E)" onClick={() => setExportOpen(true)}>
+                    <Ico name="share" />
+                  </button>
+                  <Todo name="프로젝트 메뉴" onTodo={todo}>
+                    <span>⋯</span>
+                  </Todo>
+                </div>
+              </div>
               <button className={`row${place?.path === project.main ? ' sel' : ''}`} onClick={() => pick({ kind: 'group', path: project.main, name: project.name, deep: true })}>
-                <span className="ico">❏</span>본문 전체
+                <Ico name="book" />
+                <span className="nm">본문 전체</span>
               </button>
-              <Tree nodes={project.groups} depth={1} />
-              <button className={`row${place?.path === project.extras ? ' sel' : ''}`} onClick={() => pick({ kind: 'group', path: project.extras, name: '추가 항목' })}>
-                <span className="ico">◇</span>추가 항목
+              <Tree nodes={project.groups} depth={0} kind="group" />
+              <div className="section">
+                <span>추가자료</span>
+              </div>
+              <button className={`row${place?.path === project.extras ? ' sel' : ''}`} onClick={() => pick({ kind: 'group', path: project.extras, name: '추가자료' })}>
+                <Ico name="doc" />
+                <span className="nm">추가자료</span>
               </button>
+              <Todo name="템플릿" onTodo={todo}>
+                <span className="row">
+                  <Ico name="folder" />
+                  <span className="nm">템플릿</span>
+                </span>
+              </Todo>
             </>
           ) : (
             <>
-              <div className="section" onClick={() => setCollapsed((c) => ({ ...c, memo: !c.memo }))}>
-                메모 <span className="chev">{collapsed.memo ? '▸' : '▾'}</span>
-              </div>
-              {!collapsed.memo && (
-                <>
-                  <button className={`row${place?.path === tree.inbox ? ' sel' : ''}`} onClick={() => pick({ kind: 'group', path: tree.inbox, name: '문서함' })}>
-                    <span className="ico">⌂</span>문서함
+              <Section id="memo" title="메모">
+                <button className={`row${place?.path === tree.inbox ? ' sel' : ''}`} onClick={() => pick({ kind: 'group', path: tree.inbox, name: '문서함' })}>
+                  <Ico name="inbox" />
+                  <span className="nm">문서함</span>
+                </button>
+                <Tree nodes={tree.groups} depth={0} kind="group" />
+              </Section>
+              <Section
+                id="projects"
+                title="프로젝트"
+                extra={
+                  <button className="mini" title="새 프로젝트" onClick={() => void newProject()}>
+                    ＋
                   </button>
-                  <Tree nodes={tree.groups} depth={0} />
-                </>
-              )}
-              <div className="section" onClick={() => setCollapsed((c) => ({ ...c, projects: !c.projects }))}>
-                프로젝트 <span className="chev">{collapsed.projects ? '▸' : '▾'}</span>
-              </div>
-              {!collapsed.projects &&
-                tree.projects
+                }
+              >
+                {tree.projects
                   .filter((p) => !p.archived)
                   .map((p) => (
                     <button key={p.path} className="row" onClick={() => (setProject(p), pick({ kind: 'group', path: p.main, name: p.name, deep: true }))}>
-                      <span className="ico">❏</span>
-                      {p.name}
+                      <Ico name="book" />
+                      <span className="nm">{p.name}</span>
                     </button>
                   ))}
+                {!tree.projects.length && <p className="hint pad">＋ 로 책·논문 같은 프로젝트를 만드세요</p>}
+              </Section>
+              <Section
+                id="ext"
+                title="마크다운 폴더"
+                extra={
+                  <button className="mini" title="폴더 붙이기" onClick={() => void addFolder()}>
+                    ＋
+                  </button>
+                }
+              >
+                <Tree nodes={ext} depth={0} kind="external" />
+                <button className="row add" onClick={() => void openFiles()} title="파일 열기 (⇧⌘O)">
+                  <Ico name="open" />
+                  <span className="nm">파일 열기…</span>
+                </button>
+                {!ext.length && (
+                  <button className="row add" onClick={() => void addFolder()}>
+                    <Ico name="folder" />
+                    <span className="nm">폴더 붙이기…</span>
+                  </button>
+                )}
+              </Section>
+              <Todo name="필터" onTodo={todo}>
+                <div className="section">
+                  <span>필터</span>
+                </div>
+              </Todo>
+              <Todo name="iCloud 동기화" onTodo={todo}>
+                <span className="row">
+                  <Ico name="cloud" />
+                  <span className="nm">iCloud 동기화</span>
+                </span>
+              </Todo>
             </>
           )}
+
           <div className="lib-foot">
-            <button title="새 그룹" onClick={() => void newGroup()}>
-              ＋ 그룹
-            </button>
-            {!project && (
-              <button title="새 프로젝트" onClick={() => void newProject()}>
-                ＋ 프로젝트
-              </button>
-            )}
-            <span className="grow" />
             <button title="휴지통" onClick={() => pick({ kind: 'trash', path: tree.trash, name: '휴지통' })}>
               🗑
             </button>
             <button title="설정 (⌘,)" onClick={() => setSettings(true)}>
               ⚙
             </button>
+            <span className="grow" />
+            {update?.available ? (
+              <button className="update-badge" onClick={() => void installUpdate()} disabled={updating !== 'idle'}>
+                {updating === 'installing' ? '업데이트 중…' : `↑ ${update.latest} 업데이트`}
+              </button>
+            ) : (
+              <button className="ver" title="업데이트 확인" onClick={() => void checkUpdate()} disabled={updating !== 'idle'}>
+                {updating === 'checking' ? '확인 중…' : `v${version}`}
+              </button>
+            )}
           </div>
         </aside>
       )}
 
       {showList && (
         <section className="list" aria-label="시트 목록">
-          <header>
-            <input className="filter" placeholder={`${place?.name ?? ''} 안에서 찾기`} value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <div className="list-top" data-tauri-drag-region>
+            {panes < 3 && <span className="traffic-space" />}
+            <span className="grow" data-tauri-drag-region />
+            <button className={`tb${filterOn ? ' on' : ''}`} title="그룹 안에서 찾기" onClick={() => setFilterOn((f) => !f)}>
+              <Ico name="filter" />
+            </button>
+            {place?.kind !== 'trash' && (
+              <button className="tb" title="새 시트 (⌘N)" onClick={() => void newSheet()}>
+                <Ico name="compose" />
+              </button>
+            )}
+          </div>
+          <div className="list-head">
+            <h2>{place?.name}</h2>
             <select className="sort" title="정렬" value={sortMode} onChange={(e) => setSortMode(e.target.value as typeof sortMode)}>
               <option value="manual">수동</option>
               <option value="modified">고친 날</option>
               <option value="created">만든 날</option>
               <option value="title">제목</option>
             </select>
-            {place?.kind === 'group' && (
-              <button className="icon" title="새 시트 (⌘N)" onClick={() => void newSheet()}>
-                ✎
-              </button>
-            )}
-          </header>
+          </div>
+          {filterOn && <input className="filter" autoFocus placeholder={`${place?.name ?? ''} 안에서 찾기`} value={filter} onChange={(e) => setFilter(e.target.value)} />}
           <div className="rows">
             {visibleRows.map((r) => (
               <button
@@ -385,7 +638,7 @@ export function App() {
                   void open(r.path);
                 }}
               >
-                <b>{r.title || '(제목 없음)'}</b>
+                <b>{r.title || '(빈 시트)'}</b>
                 {r.preview && <span className="pv">{r.preview}</span>}
                 <span className="meta">
                   {fmtDate(r.modified)}
@@ -414,116 +667,278 @@ export function App() {
                 <button onClick={() => setPicked([])}>취소</button>
               </div>
             )}
-            {!visibleRows.length && <p className="empty">{place?.kind === 'trash' ? '휴지통이 비었습니다' : '시트 없음 — ⌘N 으로 새 시트'}</p>}
+            {!visibleRows.length && <p className="empty">{place?.kind === 'trash' ? '휴지통이 비었습니다' : place?.kind === 'external' ? '.md 파일이 없습니다 — ⌘N 으로 새 글' : '시트 없음 — ⌘N 으로 새 시트'}</p>}
           </div>
         </section>
       )}
 
       <main className="edit">
         {!hideUI && (
-          <div className="toolbar">
-            <button title="굵게 (⌘B)" onClick={() => editor.current?.wrap('**')}>
-              <b>B</b>
+          <div className="toolbar" data-tauri-drag-region>
+            {panes < 2 && <span className="traffic-space" />}
+            <span className="tgroup">
+              <button title="뒤로 (⌘[)" disabled={!back.current.length} onClick={goBack}>
+                ‹
+              </button>
+              <button title="앞으로 (⌘])" disabled={!fwd.current.length} onClick={goFwd}>
+                ›
+              </button>
+            </span>
+            <button className="tbtn" title="빠르게 열기 (⌘O)" onClick={() => setPalette('open')}>
+              <Ico name="search" />
             </button>
-            <button title="기울임 (⌘I)" onClick={() => editor.current?.wrap('_')}>
-              <i>I</i>
-            </button>
-            <button title="링크 (⌘K)" onClick={() => editor.current?.wrap('[', '](https://)')}>
-              🔗
-            </button>
-            <button title="마크업 목록 (⌘9)" onClick={() => setPalette('markup')}>
-              ¶
-            </button>
-            <span className="grow" />
-            <button title="빠르게 열기 (⌘O)" onClick={() => setPalette('open')}>
-              ⌕
-            </button>
-            <button title="내보내기 (⇧⌘E)" onClick={() => setExportOpen(true)}>
-              ⇪
-            </button>
-            <button title="대시보드 (⌘4)" className={dash ? 'on' : ''} onClick={() => setDash((d) => !d)}>
-              ▤
+            <span className="grow" data-tauri-drag-region />
+            <Todo name="쓰기 도구(AI)" onTodo={todo}>
+              <span className="tbtn">✦</span>
+            </Todo>
+            <span className="tgroup">
+              <button title="굵게 (⌘B)" onClick={() => editor.current?.wrap('**')}>
+                <b>B</b>
+              </button>
+              <button title="기울임 (⌘I)" onClick={() => editor.current?.wrap('_')}>
+                <i>I</i>
+              </button>
+              <button title="링크 (⌘K)" onClick={() => editor.current?.wrap('[', '](https://)')}>
+                <Ico name="link" />
+              </button>
+              <button title="마크업 목록 (⌘9)" onClick={() => setPalette('markup')}>
+                ¶
+              </button>
+            </span>
+            <span className="tgroup">
+              <button title="내보내기 (⇧⌘E)" onClick={() => setExportOpen(true)}>
+                <Ico name="share" />
+              </button>
+              <Todo name="발행" onTodo={todo}>
+                <span className="tb-in">⇡</span>
+              </Todo>
+            </span>
+            <button className={`tbtn${dash ? ' on' : ''}`} title="대시보드 (⌘4)" onClick={() => setDash((d) => !d)}>
+              <Ico name="panel" />
             </button>
           </div>
         )}
         {current ? (
-          <Editor
-            key={current.path}
-            path={current.path}
-            text={current.text}
-            prefs={prefs}
-            onSave={save}
-            onStats={(s, l, t) => {
-              setStats(s);
-              setLines(l);
-              setDocText(t);
-            }}
-            onCursor={setCursor}
-            handle={editor}
-          />
+          <>
+            {stats && !hideUI && (
+              <button className="counter-top" title="눌러서 단위 바꾸기" onClick={() => setPrefs({ ...prefs, counter: prefs.counter === 'chars' ? 'words' : prefs.counter === 'words' ? 'pages' : 'chars' })}>
+                {counterText}
+              </button>
+            )}
+            {isFile && <div className="file-bar">📄 {current.path}</div>}
+            <Editor
+              key={current.path}
+              path={current.path}
+              text={current.text}
+              prefs={prefs}
+              onSave={save}
+              onStats={(s, l, t) => {
+                setStats(s);
+                setLines(l);
+                setDocText(t);
+              }}
+              onCursor={setCursor}
+              handle={editor}
+            />
+          </>
         ) : (
-          <div className="blank">시트를 고르거나 ⌘N 으로 새로 쓰세요</div>
-        )}
-        {current && stats && !hideUI && (
-          <div className="counter" title="글자 · 어절 · 원고지">
-            {stats.chars.toLocaleString()}자 · {stats.words.toLocaleString()}어절 · 원고지 {stats.manuscriptPages}매
+          <div className="blank">
+            <p>시트를 고르거나 ⌘N 으로 새로 쓰세요</p>
+            <p className="hint">.md 문서는 라이브러리의 ‘마크다운 폴더’ › 파일 열기 (⇧⌘O)</p>
           </div>
         )}
       </main>
 
       {showDash && current && (
         <aside className="dash" aria-label="대시보드">
-          <h3>진행</h3>
-          {stats && (
-            <dl className="stats">
-              <dt>글자</dt>
-              <dd>{stats.chars.toLocaleString()}</dd>
-              <dt>공백 뺀 글자</dt>
-              <dd>{stats.charsNoSpace.toLocaleString()}</dd>
-              <dt>어절</dt>
-              <dd>{stats.words.toLocaleString()}</dd>
-              <dt>문장</dt>
-              <dd>{stats.sentences}</dd>
-              <dt>문단</dt>
-              <dd>{stats.paragraphs}</dd>
-              <dt>원고지</dt>
-              <dd>{stats.manuscriptPages}매</dd>
-              <dt>읽기 시간</dt>
-              <dd>{mmss(stats.readingSeconds)}</dd>
-            </dl>
-          )}
-          <GoalBox
-            view={goalView}
-            onSet={async (g) => {
-              await api.setGoal(current.path, g);
-              setGoalView(await api.goalView(current.path));
-            }}
-          />
-          <h3>아웃라인</h3>
-          <ul className="outline">
-            {outline.map((h) => (
-              <li key={h.s} className={`lv${h.k.level}${cursor >= h.s ? ' passed' : ''}`} onClick={() => editor.current?.goto(h.cs)}>
-                {docText.slice(h.cs, h.e).replace(/[*_:|+`]/g, '') || '제목'}
-              </li>
+          <div className="dash-tabs" data-tauri-drag-region>
+            {(
+              [
+                ['overview', '▦', '개요'],
+                ['progress', '↗', '진행'],
+                ['outline', '☰', '아웃라인'],
+                ['media', '▣', '미디어'],
+                ['notes', '✎', '주석'],
+              ] as const
+            ).map(([id, ic, label]) => (
+              <button key={id} className={dashTab === id ? 'on' : ''} title={label} onClick={() => setDashTab(id)}>
+                {ic}
+              </button>
             ))}
-            {!outline.length && <li className="empty">제목(#)이 없습니다</li>}
-          </ul>
-          <h3>시트</h3>
-          <div className="flags">
-            <label>
-              <input type="checkbox" checked={!!currentRow?.favorite} onChange={() => void toggleFlag('favorite')} /> 즐겨찾기
-            </label>
-            <label>
-              <input type="checkbox" checked={!!currentRow?.material} onChange={() => void toggleFlag('material')} /> 추가자료 (통계·내보내기 제외)
-            </label>
           </div>
-          <KeywordBox row={currentRow} onChange={(r) => setRows((rs) => rs.map((x) => (x.path === r.path ? r : x)))} />
-          <button className="link" onClick={() => void splitHere()}>
-            커서 자리에서 나누기
+          <div className="dash-body">
+            {(dashTab === 'overview' || dashTab === 'progress') && prefs.dashParts.progress && (
+              <DashSection title="진행상황">
+                {stats && (
+                  <dl className="stats">
+                    <dt>글자</dt>
+                    <dd>{stats.chars.toLocaleString()}</dd>
+                    {dashTab === 'progress' && (
+                      <>
+                        <dt>공백 뺀 글자</dt>
+                        <dd>{stats.charsNoSpace.toLocaleString()}</dd>
+                      </>
+                    )}
+                    <dt>어절</dt>
+                    <dd>{stats.words.toLocaleString()}</dd>
+                    {dashTab === 'progress' && (
+                      <>
+                        <dt>문장</dt>
+                        <dd>{stats.sentences}</dd>
+                        <dt>문단</dt>
+                        <dd>{stats.paragraphs}</dd>
+                        <dt>원고지</dt>
+                        <dd>{stats.manuscriptPages}매</dd>
+                      </>
+                    )}
+                    <dt>읽기 시간</dt>
+                    <dd>{mmss(stats.readingSeconds)}</dd>
+                  </dl>
+                )}
+                {!isFile && (
+                  <GoalBox
+                    view={goalView}
+                    onSet={async (g) => {
+                      await api.setGoal(current.path, g);
+                      setGoalView(await api.goalView(current.path));
+                    }}
+                  />
+                )}
+              </DashSection>
+            )}
+            {dashTab === 'overview' && prefs.dashParts.dates && currentRow && (
+              <DashSection title="날짜">
+                <dl className="stats">
+                  <dt>만든 날</dt>
+                  <dd>
+                    <Todo name="만든 날 고치기" onTodo={todo}>
+                      <span>{fmtDate(currentRow.created)}</span>
+                    </Todo>
+                  </dd>
+                  <dt>고친 날</dt>
+                  <dd>{fmtDate(currentRow.modified)}</dd>
+                </dl>
+              </DashSection>
+            )}
+            {dashTab === 'overview' && prefs.dashParts.keywords && !isFile && (
+              <DashSection title="키워드">
+                <KeywordBox row={currentRow} onChange={(r) => setRows((rs) => rs.map((x) => (x.path === r.path ? r : x)))} />
+              </DashSection>
+            )}
+            {(dashTab === 'overview' || dashTab === 'outline') && prefs.dashParts.outline && (
+              <DashSection title="개요">
+                <ul className="outline">
+                  {items.headings.map((h) => (
+                    <li key={h.at} className={`lv${h.level}`} onClick={() => editor.current?.goto(h.at)}>
+                      ○ {h.text || '제목'}
+                    </li>
+                  ))}
+                  {!items.headings.length && <li className="empty small">제목(#)이 없습니다</li>}
+                </ul>
+              </DashSection>
+            )}
+            {dashTab === 'outline' && prefs.dashParts.links && (
+              <DashSection title="링크">
+                <ItemList items={items.links} onGo={(a) => editor.current?.goto(a)} empty="링크 없음" />
+              </DashSection>
+            )}
+            {dashTab === 'outline' && prefs.dashParts.footnotes && (
+              <DashSection title="각주">
+                <ItemList items={items.footnotes} onGo={(a) => editor.current?.goto(a)} empty="각주 없음" />
+              </DashSection>
+            )}
+            {dashTab === 'outline' && (
+              <>
+                <Todo name="책갈피" onTodo={todo}>
+                  <div className="dsec-title">책갈피</div>
+                </Todo>
+                <Todo name="표" onTodo={todo}>
+                  <div className="dsec-title">표</div>
+                </Todo>
+              </>
+            )}
+            {(dashTab === 'media' || (dashTab === 'overview' && prefs.dashParts.media && items.images.length > 0)) && (
+              <DashSection title="미디어">
+                <ItemList items={items.images.map((i) => ({ ...i, text: `${i.text || '그림'}` }))} onGo={(a) => editor.current?.goto(a)} empty="본문에 그림이 없습니다" />
+                <Todo name="그림 붙이기" onTodo={todo}>
+                  <span className="link">＋ 참고 그림 붙이기</span>
+                </Todo>
+              </DashSection>
+            )}
+            {(dashTab === 'notes' || (dashTab === 'overview' && prefs.dashParts.annotations && items.notes.length > 0)) && (
+              <DashSection title="주석·코멘트">
+                <ItemList items={[...items.notes, ...items.commentBlocks].sort((a, b) => a.at - b.at)} onGo={(a) => editor.current?.goto(a)} empty="코멘트(++)·주석·표시 글이 없습니다" />
+              </DashSection>
+            )}
+            {dashTab === 'notes' && (
+              <Todo name="노트" onTodo={todo}>
+                <div className="dsec-title">노트 붙이기</div>
+              </Todo>
+            )}
+            {dashTab === 'overview' && (
+              <>
+                <Todo name="유입 링크" onTodo={todo}>
+                  <div className="dsec-title">유입 링크</div>
+                </Todo>
+                <Todo name="첨부파일" onTodo={todo}>
+                  <div className="dsec-title">첨부파일</div>
+                </Todo>
+              </>
+            )}
+            {!isFile && (
+              <DashSection title="시트">
+                <div className="flags">
+                  <label>
+                    <input type="checkbox" checked={!!currentRow?.favorite} onChange={() => void toggleFlag('favorite')} /> 즐겨찾기
+                  </label>
+                  <label>
+                    <input type="checkbox" checked={!!currentRow?.material} onChange={() => void toggleFlag('material')} /> 추가자료 (통계·내보내기 제외)
+                  </label>
+                </div>
+                <button className="link" onClick={() => void splitHere()}>
+                  커서 자리에서 나누기
+                </button>
+              </DashSection>
+            )}
+            {isFile && (
+              <DashSection title="파일">
+                <button className="link" onClick={() => void api.importToInbox(current.path).then(() => say('문서함으로 복사해 가져왔습니다'))}>
+                  라이브러리 문서함으로 복사해 가져오기
+                </button>
+              </DashSection>
+            )}
+            <button className="danger" onClick={() => void trashCurrent()}>
+              휴지통으로
+            </button>
+          </div>
+          <button className="dash-gear" title="보일 항목" onClick={() => setDashMenu((m) => !m)}>
+            ⚙
           </button>
-          <button className="danger" onClick={() => void trashCurrent()}>
-            휴지통으로
-          </button>
+          {dashMenu && (
+            <div className="dash-menu">
+              {(
+                [
+                  ['progress', '진행상황'],
+                  ['dates', '날짜'],
+                  ['keywords', '키워드'],
+                  ['outline', '개요'],
+                  ['links', '링크'],
+                  ['footnotes', '각주'],
+                  ['media', '미디어'],
+                  ['annotations', '주석'],
+                ] as const
+              ).map(([k, l]) => (
+                <label key={k}>
+                  <input type="checkbox" checked={!!prefs.dashParts[k]} onChange={(e) => setPrefs({ ...prefs, dashParts: { ...prefs.dashParts, [k]: e.target.checked } })} /> {l}
+                </label>
+              ))}
+              {['유입 링크', '책갈피', '표', '노트', '첨부파일'].map((l) => (
+                <label key={l} className="todo-label" onClick={() => todo(l)}>
+                  <input type="checkbox" disabled /> {l} <small>준비 중</small>
+                </label>
+              ))}
+            </div>
+          )}
         </aside>
       )}
 
@@ -598,7 +1013,24 @@ export function App() {
             <label>
               <input type="checkbox" checked={prefs.marker} onChange={(e) => setPrefs({ ...prefs, marker: e.target.checked })} /> 현재 줄 표시
             </label>
-            <p className="hint">⌘1 3칸 · ⌘2 2칸 · ⌘3 에디터만 · ⌘4 대시보드 · ⌘. 화면 숨기기 · ⌘O 빠르게 열기 · ⇧⌘F 검색 · ⌘9 마크업 · ⇧⌘E 내보내기</p>
+            <h3>버전</h3>
+            <div className="update-row">
+              <span>글방 v2 {version}</span>
+              {update?.available ? (
+                <button onClick={() => void installUpdate()} disabled={updating !== 'idle'}>
+                  {updating === 'installing' ? '업데이트 중…' : `${update.latest}(으)로 업데이트`}
+                </button>
+              ) : (
+                <button onClick={() => void checkUpdate()} disabled={updating !== 'idle'}>
+                  {updating === 'checking' ? '확인 중…' : '업데이트 확인'}
+                </button>
+              )}
+            </div>
+            <p className="hint">
+              <span className="todo-chip">보라색 점선</span> 은 아직 준비 중인 기능입니다 (누르면 만들 단계를 알려 줌).
+              <br />
+              ⌘1 3칸 · ⌘2 2칸 · ⌘3 에디터만 · ⌘4 대시보드 · ⌘. 화면 숨기기 · ⌘O 빠르게 열기 · ⇧⌘O 파일 열기 · ⇧⌘F 검색 · ⌘9 마크업 · ⇧⌘E 내보내기 · ⌘[ ⌘] 뒤로·앞으로
+            </p>
           </div>
         </div>
       )}
@@ -611,53 +1043,102 @@ export function App() {
             {(['sheet', 'group'] as const).map((scope) => (
               <div key={scope} className="export-row">
                 <b>{scope === 'sheet' ? '이 시트' : `‘${place?.name ?? ''}’ 전체`}</b>
-                <button disabled={scope === 'sheet' && !current} onClick={() => void doExport('html', scope)}>
-                  HTML
-                </button>
-                <button disabled={scope === 'sheet' && !current} onClick={() => void doExport('md', scope)}>
-                  Markdown
-                </button>
-                <button disabled={scope === 'sheet' && !current} onClick={() => void doExport('txt', scope)}>
-                  텍스트
-                </button>
+                {(['html', 'md', 'txt'] as const).map((f) => (
+                  <button key={f} disabled={scope === 'sheet' && !current} onClick={() => void doExport(f, scope)}>
+                    {f === 'html' ? 'HTML' : f === 'md' ? 'Markdown' : '텍스트'}
+                  </button>
+                ))}
               </div>
             ))}
+            <div className="export-row">
+              <b>책·문서 형식</b>
+              {['PDF', 'DOCX', 'ePub'].map((f) => (
+                <Todo key={f} name={`${f} 내보내기`} onTodo={todo}>
+                  <span className="todo-btn">{f}</span>
+                </Todo>
+              ))}
+            </div>
           </div>
         </div>
       )}
 
       {toast && <div className="toast">{toast}</div>}
+      {errors.length > 0 && (
+        <div className="errors" role="alert">
+          <b>오류가 났습니다</b> (이 글을 캡처해 보내 주세요)
+          {errors.map((m, i) => (
+            <div key={i}>{m}</div>
+          ))}
+          <button onClick={() => setErrors([])}>닫기</button>
+        </div>
+      )}
     </div>
   );
 }
 
-
-function KeywordBox({ row, onChange }: { row?: SheetRow; onChange(r: SheetRow): void }) {
-  const [v, setV] = useState('');
-  if (!row) return null;
-  const set = async (keywords: string[]) => onChange(await api.setFlags(row.path, { keywords }));
+/** 준비 중 기능 표시: 보라색 점선, 누르면 만들 단계 안내 */
+function Todo({ name, onTodo, children }: { name: string; onTodo(n: string): void; children: ReactNode }) {
   return (
-    <div className="keywords">
-      {row.keywords.map((k) => (
-        <span key={k} className="kw">
-          {k}
-          <button aria-label={`${k} 빼기`} onClick={() => void set(row.keywords.filter((x) => x !== k))}>
-            ×
-          </button>
-        </span>
+    <span
+      className="todo"
+      role="button"
+      tabIndex={0}
+      title={`준비 중: ${name}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onTodo(name);
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
+function DashSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="dsec">
+      <div className="dsec-title">{title}</div>
+      {children}
+    </section>
+  );
+}
+
+function ItemList({ items, onGo, empty }: { items: { at: number; text: string; extra: string }[]; onGo(at: number): void; empty: string }) {
+  if (!items.length) return <p className="empty small">{empty}</p>;
+  return (
+    <ul className="outline">
+      {items.map((it, i) => (
+        <li key={`${it.at}-${i}`} onClick={() => onGo(it.at)} title={it.extra}>
+          {it.text || '(비어 있음)'}
+          {it.extra && <small> — {it.extra}</small>}
+        </li>
       ))}
-      <input
-        placeholder="키워드 붙이기"
-        value={v}
-        onChange={(e) => setV(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing && v.trim()) {
-            void set([...row.keywords, v.trim()]);
-            setV('');
-          }
-        }}
-      />
-    </div>
+    </ul>
+  );
+}
+
+/** 선 아이콘 (직접 그림) */
+function Ico({ name }: { name: string }) {
+  const p: Record<string, ReactNode> = {
+    doc: <path d="M4 1.5h5l3 3V14.5H4z M9 1.5v3h3" />,
+    folder: <path d="M1.5 3.5h4l1.5 1.5h7.5v8.5h-13z" />,
+    inbox: <path d="M2 9.5l2-6h8l2 6v4H2z M2 9.5h3.5l1 1.5h3l1-1.5H14" />,
+    book: <path d="M2.5 2.5h4.5a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 0-1.5-1.5H2.5z M13.5 2.5H9.5A1.5 1.5 0 0 0 8 4v10a1.5 1.5 0 0 1 1.5-1.5h4z" />,
+    newgroup: <path d="M1.5 3.5h4l1.5 1.5h7.5v8.5h-13z M8 7.5v4 M6 9.5h4" />,
+    sidebar: <path d="M1.5 2.5h13v11h-13z M6 2.5v11" />,
+    filter: <path d="M2 3.5h12 M4.5 8h7 M6.5 12.5h3" />,
+    compose: <path d="M13 9v4.5H2.5V3H7 M11.5 1.8l2.7 2.7-5.7 5.7H5.8V7.5z" />,
+    search: <path d="M7 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10z M10.5 10.5L14 14" />,
+    link: <path d="M6.5 9.5l3-3 M5 7L3.5 8.5a2.5 2.5 0 0 0 3.5 3.5L8.5 10.5 M11 9l1.5-1.5a2.5 2.5 0 0 0-3.5-3.5L7.5 5.5" />,
+    share: <path d="M8 10V1.5 M5 4.5l3-3 3 3 M3.5 7.5v7h9v-7" />,
+    panel: <path d="M1.5 2.5h13v11h-13z M10 2.5v11" />,
+    open: <path d="M2 13.5V3.5h4l1.5 1.5H13v2 M2 13.5l2.5-6h11l-2.5 6z" />,
+    cloud: <path d="M4.5 12.5a3 3 0 0 1-.3-6 4 4 0 0 1 7.6-1 3 3 0 0 1 .7 7z" />,
+  };
+  return (
+    <svg className="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {p[name]}
+    </svg>
   );
 }
 
@@ -680,70 +1161,95 @@ function GoalBox({ view, onSet }: { view: GoalView | null; onSet(g: Goal | null)
   }, [view]);
   if (!edit && !view)
     return (
-      <>
-        <h3>목표</h3>
-        <button className="link" onClick={() => setEdit(true)}>
-          ◎ 목표 정하기
-        </button>
-      </>
+      <button className="link" onClick={() => setEdit(true)}>
+        ◎ 목표 정하기
+      </button>
     );
   if (!edit && view) {
     const pct = Math.min(100, Math.round(view.ratio * 100));
     const label = METRICS.find((m) => m[0] === view.goal.metric)?.[1] ?? '';
     return (
-      <>
-        <h3>목표</h3>
-        <div className={`goal ${view.state}`} onClick={() => setEdit(true)} title="눌러서 고치기">
-          <div className="bar">
-            <i style={{ width: `${pct}%` }} />
-          </div>
-          <span>
-            {view.current.toLocaleString()} / {view.target.toLocaleString()} {label} ({pct}%)
-            {view.state === 'over' && ' — 넘었습니다'}
-          </span>
-          {view.goal.deadline && <span className="sub">마감 {view.goal.deadline}{view.dailyLeft != null ? ` · 오늘 ${view.dailyLeft.toLocaleString()} 더` : ''}</span>}
+      <div className={`goal ${view.state}`} onClick={() => setEdit(true)} title="눌러서 고치기">
+        <div className="bar">
+          <i style={{ width: `${pct}%` }} />
         </div>
-      </>
+        <span>
+          {view.current.toLocaleString()} / {view.target.toLocaleString()} {label} ({pct}%)
+          {view.state === 'over' && ' — 넘었습니다'}
+        </span>
+        {view.goal.deadline && (
+          <span className="sub">
+            마감 {view.goal.deadline}
+            {view.dailyLeft != null ? ` · 오늘 ${view.dailyLeft.toLocaleString()} 더` : ''}
+          </span>
+        )}
+      </div>
     );
   }
   return (
-    <>
-      <h3>목표</h3>
-      <div className="goal-edit">
-        <select value={g.type} onChange={(e) => setG({ ...g, type: e.target.value as Goal['type'] })}>
-          <option value="atLeast">최소</option>
-          <option value="about">약</option>
-          <option value="atMost">최대</option>
-        </select>
-        <input type="number" min={1} value={g.target} onChange={(e) => setG({ ...g, target: Math.max(1, +e.target.value) })} />
-        <select value={g.metric} onChange={(e) => setG({ ...g, metric: e.target.value as Goal['metric'] })}>
-          {METRICS.map(([k, l]) => (
-            <option key={k} value={k}>
-              {l}
-            </option>
-          ))}
-        </select>
-        <label>
-          마감 <input type="date" value={g.deadline ?? ''} onChange={(e) => setG({ ...g, deadline: e.target.value || undefined })} />
-        </label>
-        <div className="days">
-          {DAYS.map((d, i) => (
-            <label key={d}>
-              <input
-                type="checkbox"
-                checked={(g.days ?? []).includes(i + 1)}
-                onChange={(e) => setG({ ...g, days: e.target.checked ? [...(g.days ?? []), i + 1].sort() : (g.days ?? []).filter((x) => x !== i + 1) })}
-              />
-              {d}
-            </label>
-          ))}
-        </div>
-        <div className="row-btns">
-          <button onClick={() => void onSet(g).then(() => setEdit(false))}>저장</button>
-          {view && <button onClick={() => void onSet(null).then(() => setEdit(false))}>목표 지우기</button>}
-          <button onClick={() => setEdit(false)}>취소</button>
-        </div>
+    <div className="goal-edit">
+      <select value={g.type} onChange={(e) => setG({ ...g, type: e.target.value as Goal['type'] })}>
+        <option value="atLeast">최소</option>
+        <option value="about">약</option>
+        <option value="atMost">최대</option>
+      </select>
+      <input type="number" min={1} value={g.target} onChange={(e) => setG({ ...g, target: Math.max(1, +e.target.value) })} />
+      <select value={g.metric} onChange={(e) => setG({ ...g, metric: e.target.value as Goal['metric'] })}>
+        {METRICS.map(([k, l]) => (
+          <option key={k} value={k}>
+            {l}
+          </option>
+        ))}
+      </select>
+      <label>
+        마감 <input type="date" value={g.deadline ?? ''} onChange={(e) => setG({ ...g, deadline: e.target.value || undefined })} />
+      </label>
+      <div className="days">
+        {DAYS.map((d, i) => (
+          <label key={d}>
+            <input
+              type="checkbox"
+              checked={(g.days ?? []).includes(i + 1)}
+              onChange={(e) => setG({ ...g, days: e.target.checked ? [...(g.days ?? []), i + 1].sort() : (g.days ?? []).filter((x) => x !== i + 1) })}
+            />
+            {d}
+          </label>
+        ))}
       </div>
-    </>
+      <div className="row-btns">
+        <button onClick={() => void onSet(g).then(() => setEdit(false))}>저장</button>
+        {view && <button onClick={() => void onSet(null).then(() => setEdit(false))}>목표 지우기</button>}
+        <button onClick={() => setEdit(false)}>취소</button>
+      </div>
+    </div>
+  );
+}
+
+function KeywordBox({ row, onChange }: { row?: SheetRow; onChange(r: SheetRow): void }) {
+  const [v, setV] = useState('');
+  if (!row) return null;
+  const set = async (keywords: string[]) => onChange(await api.setFlags(row.path, { keywords }));
+  return (
+    <div className="keywords">
+      {row.keywords.map((k) => (
+        <span key={k} className="kw">
+          {k}
+          <button aria-label={`${k} 빼기`} onClick={() => void set(row.keywords.filter((x) => x !== k))}>
+            ×
+          </button>
+        </span>
+      ))}
+      <input
+        placeholder="키워드 붙이기 ⏎"
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && v.trim()) {
+            void set([...row.keywords, v.trim()]);
+            setV('');
+          }
+        }}
+      />
+    </div>
   );
 }

@@ -20,11 +20,13 @@ pub struct AppState {
     pub backups: PathBuf,
     /// 이 기기 id (쓰기 기록 파일 이름)
     pub device: String,
+    /// 앱 전용 폴더 (동기화 안 함): 저널·백업·외부 폴더 목록
+    pub data: PathBuf,
 }
 
 pub type R<T> = Result<T, String>;
 
-fn e<E: std::fmt::Display>(x: E) -> String {
+pub(crate) fn e<E: std::fmt::Display>(x: E) -> String {
     x.to_string()
 }
 
@@ -128,7 +130,7 @@ fn civil(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-fn s(p: &Path) -> String {
+pub(crate) fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
@@ -153,6 +155,7 @@ impl AppState {
             index: Mutex::new(Index::new()),
             paths: Mutex::new(HashMap::new()),
             backups: data.join("backups"),
+            data: data.clone(),
         };
         st.recover_journal()?;
         st.reindex()?;
@@ -167,6 +170,10 @@ impl AppState {
         }
         let all = self.lib.sheets_under(self.lib.root()).map_err(e)?;
         for (id, text) in pending {
+            if id.starts_with("ext-") {
+                self.recover_external(&id, &text)?;
+                continue;
+            }
             if let Some(dir) = all
                 .iter()
                 .find(|p| p.file_stem().and_then(|x| x.to_str()) == Some(id.as_str()))
@@ -249,7 +256,7 @@ impl AppState {
             .collect())
     }
 
-    fn row(&self, dir: &Path, info: SheetInfo, text: &str) -> SheetRow {
+    pub(crate) fn row(&self, dir: &Path, info: SheetInfo, text: &str) -> SheetRow {
         let (title, preview) = title_and_preview(text, 140);
         SheetRow {
             path: s(dir),
@@ -289,6 +296,9 @@ impl AppState {
     }
 
     pub fn load(&self, path: &str) -> R<SheetDoc> {
+        if crate::external::is_text_file(Path::new(path)) {
+            return self.load_file(path);
+        }
         let (info, text) = self.lib.load_sheet(Path::new(path)).map_err(e)?;
         Ok(SheetDoc {
             path: path.into(),
@@ -299,6 +309,9 @@ impl AppState {
 
     /// 저장: 저널 먼저 → 원자적 저장 → 저널 지움 → 색인
     pub fn save(&self, path: &str, text: &str) -> R<SheetRow> {
+        if crate::external::is_text_file(Path::new(path)) {
+            return self.save_file(path, text);
+        }
         let dir = PathBuf::from(path);
         let (mut info, old) = self.lib.load_sheet(&dir).map_err(e)?;
         if old == text {
@@ -654,7 +667,7 @@ fn utf16_to_byte(text: &str, u: usize) -> usize {
 }
 
 /// 오늘 날짜 (UTC 기준 YYYY-MM-DD)
-fn today() -> String {
+pub(crate) fn today() -> String {
     now_rfc3339()[..10].to_string()
 }
 
