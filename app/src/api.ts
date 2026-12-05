@@ -1,0 +1,186 @@
+// 앱 두뇌(Rust) 부르기. Tauri 안이면 진짜 명령, 브라우저 미리보기면 메모리 흉내(시험·화면 확인용).
+import { invoke } from '@tauri-apps/api/core';
+
+export interface TreeNode {
+  path: string;
+  name: string;
+  icon: string | null;
+  children: TreeNode[];
+}
+export interface ProjectView {
+  path: string;
+  name: string;
+  archived: boolean;
+  main: string;
+  extras: string;
+  groups: TreeNode[];
+}
+export interface LibraryTree {
+  root: string;
+  inbox: string;
+  notes: string;
+  trash: string;
+  groups: TreeNode[];
+  projects: ProjectView[];
+}
+export interface SheetRow {
+  path: string;
+  id: string;
+  title: string;
+  preview: string;
+  created: string;
+  modified: string;
+  chars: number;
+  material: boolean;
+  favorite: boolean;
+  keywords: string[];
+}
+export interface SheetDoc {
+  path: string;
+  info: { id: string; keywords: string[]; material: boolean; favorite: boolean; created: string; modified: string };
+  text: string;
+}
+export interface Found {
+  path: string;
+  title: string;
+  snippet: string;
+  score: number;
+}
+
+export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+export interface Api {
+  libraryTree(): Promise<LibraryTree>;
+  listSheets(dir: string, deep: boolean): Promise<SheetRow[]>;
+  loadSheet(path: string): Promise<SheetDoc>;
+  saveSheet(path: string, text: string): Promise<SheetRow>;
+  newSheet(group: string, text?: string): Promise<SheetRow>;
+  newGroup(parent: string, name: string): Promise<string>;
+  newProject(name: string): Promise<string>;
+  trashSheet(path: string): Promise<void>;
+  restoreSheet(path: string): Promise<string>;
+  moveSheet(path: string, group: string): Promise<string>;
+  setFlags(path: string, f: { material?: boolean; favorite?: boolean; keywords?: string[] }): Promise<SheetRow>;
+  quickOpen(query: string): Promise<Found[]>;
+  search(query: string): Promise<Found[]>;
+  exportSheets(paths: string[], format: 'md' | 'txt' | 'html', title: string): Promise<string>;
+  saveFileAs(content: string, defaultName: string, ext: string): Promise<boolean>;
+}
+
+const tauriApi: Api = {
+  libraryTree: () => invoke('library_tree'),
+  listSheets: (dir, deep) => invoke('list_sheets', { dir, deep }),
+  loadSheet: (path) => invoke('load_sheet', { path }),
+  saveSheet: (path, text) => invoke('save_sheet', { path, text }),
+  newSheet: (group, text) => invoke('new_sheet', { group, text: text ?? null }),
+  newGroup: (parent, name) => invoke('new_group', { parent, name }),
+  newProject: (name) => invoke('new_project', { name }),
+  trashSheet: (path) => invoke('trash_sheet', { path }),
+  restoreSheet: (path) => invoke('restore_sheet', { path }),
+  moveSheet: (path, group) => invoke('move_sheet', { path, group }),
+  setFlags: (path, f) => invoke('set_flags', { path, material: f.material ?? null, favorite: f.favorite ?? null, keywords: f.keywords ?? null }),
+  quickOpen: (query) => invoke('quick_open', { query }),
+  search: (query) => invoke('search', { query }),
+  exportSheets: (paths, format, title) => invoke('export_sheets', { paths, format, title }),
+  saveFileAs: async (content, defaultName, ext) => {
+    const { save } = await import('@tauri-apps/plugin-dialog');
+    const path = await save({ defaultPath: defaultName, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+    if (!path) return false;
+    await invoke('write_file', { path, content });
+    return true;
+  },
+};
+
+// ---------- 브라우저 미리보기용 메모리 흉내 ----------
+function memoryApi(): Api {
+  type Sheet = { path: string; group: string; id: string; text: string; created: string; modified: string; material: boolean; favorite: boolean; keywords: string[]; order: number };
+  const now = () => new Date().toISOString();
+  let n = 0;
+  const sheets = new Map<string, Sheet>();
+  const tree: LibraryTree = {
+    root: '/lib',
+    inbox: '/lib/notes/inbox',
+    notes: '/lib/notes',
+    trash: '/lib/trash',
+    groups: [{ path: '/lib/notes/g1', name: '수필', icon: null, children: [] }],
+    projects: [{ path: '/lib/projects/p1', name: '장편소설', archived: false, main: '/lib/projects/p1/main', extras: '/lib/projects/p1/extras', groups: [] }],
+  };
+  const add = (group: string, text: string) => {
+    const id = `s${++n}`;
+    const s: Sheet = { path: `${group}/${id}.gbsheet`, group, id, text, created: now(), modified: now(), material: false, favorite: false, keywords: [], order: -n };
+    sheets.set(s.path, s);
+    return s;
+  };
+  add(tree.inbox, '# 글방 v2에 오신 것을 환영합니다\n\n**굵게**, _기울임_, ::표시::, ||지울 글||, ++코멘트++ 를 써 보세요.\n\n- 목록\n- 이어 쓰기\n\n> 인용\n\n[링크](https://example.com) 와 각주^[각주 내용] 그리고 {주석}{>>메모<<}.');
+  add(tree.inbox, '# 바다\n\n파도가 친다. 바다는 넓다. 갈매기가 운다.');
+  add('/lib/projects/p1/main', '# 1장\n\n이야기가 시작된다.');
+  const plain = (t: string) => t.replace(/[#*_:|+>`]/g, '').trim();
+  const row = (s: Sheet): SheetRow => {
+    const lines = s.text.split('\n').map(plain).filter(Boolean);
+    return { path: s.path, id: s.id, title: lines[0] ?? '', preview: lines.slice(1).join(' ').slice(0, 140), created: s.created, modified: s.modified, chars: [...s.text].length, material: s.material, favorite: s.favorite, keywords: s.keywords };
+  };
+  const get = (p: string) => {
+    const s = sheets.get(p);
+    if (!s) throw new Error('시트를 찾을 수 없음');
+    return s;
+  };
+  const findGroup = (nodes: TreeNode[], p: string): TreeNode | undefined => {
+    for (const x of nodes) {
+      if (x.path === p) return x;
+      const c = findGroup(x.children, p);
+      if (c) return c;
+    }
+  };
+  return {
+    libraryTree: async () => structuredClone(tree),
+    listSheets: async (dir, deep) => [...sheets.values()].filter((s) => (deep ? s.group.startsWith(dir) : s.group === dir)).sort((a, b) => a.order - b.order).map(row),
+    loadSheet: async (p) => {
+      const s = get(p);
+      return { path: p, info: { id: s.id, keywords: s.keywords, material: s.material, favorite: s.favorite, created: s.created, modified: s.modified }, text: s.text };
+    },
+    saveSheet: async (p, text) => {
+      const s = get(p);
+      if (s.text !== text) Object.assign(s, { text, modified: now() });
+      return row(s);
+    },
+    newSheet: async (g, text) => row(add(g, text ?? '')),
+    newGroup: async (parent, name) => {
+      const node = { path: `${parent}/g${++n}`, name, icon: null, children: [] };
+      const proj = tree.projects.find((p) => p.main === parent);
+      if (parent === tree.notes) tree.groups.push(node);
+      else if (proj) proj.groups.push(node);
+      else findGroup([...tree.groups, ...tree.projects.flatMap((p) => p.groups)], parent)?.children.push(node);
+      return node.path;
+    },
+    newProject: async (name) => {
+      const p = `/lib/projects/p${++n}`;
+      tree.projects.push({ path: p, name, archived: false, main: `${p}/main`, extras: `${p}/extras`, groups: [] });
+      return p;
+    },
+    trashSheet: async (p) => {
+      const s = get(p);
+      s.group = tree.trash;
+    },
+    restoreSheet: async (p) => {
+      get(p).group = tree.inbox;
+      return p;
+    },
+    moveSheet: async (p, g) => {
+      get(p).group = g;
+      return p;
+    },
+    setFlags: async (p, f) => {
+      const s = get(p);
+      if (f.material !== undefined) s.material = f.material;
+      if (f.favorite !== undefined) s.favorite = f.favorite;
+      if (f.keywords) s.keywords = f.keywords;
+      return row(s);
+    },
+    quickOpen: async (q) => [...sheets.values()].filter((s) => s.group !== tree.trash).map(row).filter((r) => r.title.includes(q) || !q).map((r) => ({ path: r.path, title: r.title, snippet: r.preview, score: 1 })),
+    search: async (q) => [...sheets.values()].filter((s) => s.group !== tree.trash && q && s.text.includes(q)).map(row).map((r) => ({ path: r.path, title: r.title, snippet: r.preview, score: 1 })),
+    exportSheets: async (paths) => paths.map((p) => get(p).text).join('\n\n'),
+    saveFileAs: async () => true,
+  };
+}
+
+export const api: Api = inTauri ? tauriApi : memoryApi();

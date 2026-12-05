@@ -13,3 +13,72 @@ pub use block::{parse_blocks, Block, BlockKind};
 pub use inline::{parse_inline, Inline, InlineKind};
 pub use sentence::sentence_ranges;
 pub use stats::{stats, Stats};
+
+/// 시트 목록에 보일 제목과 미리보기: 첫 글 줄(기호 뺌)이 제목, 그다음 글 줄들이 미리보기.
+pub fn title_and_preview(text: &str, preview_chars: usize) -> (String, String) {
+    let mut title = None;
+    let mut preview = String::new();
+    for b in parse_blocks(text) {
+        if matches!(
+            b.kind,
+            BlockKind::Empty
+                | BlockKind::CommentBlock
+                | BlockKind::Divider
+                | BlockKind::CodeFence { .. }
+                | BlockKind::CodeFenceEnd
+                | BlockKind::Toc
+        ) {
+            continue;
+        }
+        let line = plain_line(&text[b.content_start..b.end]);
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if title.is_none() {
+            title = Some(line.to_string());
+        } else {
+            if !preview.is_empty() {
+                preview.push(' ');
+            }
+            preview.push_str(line);
+            if preview.chars().count() >= preview_chars {
+                break;
+            }
+        }
+    }
+    let preview: String = preview.chars().take(preview_chars).collect();
+    (title.unwrap_or_default(), preview)
+}
+
+/// 한 줄에서 기호를 뺀 글 (코멘트·지울 표시 제외)
+pub fn plain_line(line: &str) -> String {
+    let mut out = String::new();
+    let mut pos = 0;
+    for m in parse_inline(line) {
+        out.push_str(&line[pos..m.start]);
+        match m.kind {
+            InlineKind::Delete | InlineKind::Comment | InlineKind::Footnote => {}
+            _ => out.push_str(&plain_line(&line[m.text_start..m.text_end])),
+        }
+        pos = m.end;
+    }
+    out.push_str(&line[pos..]);
+    out
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    #[test]
+    fn title_preview() {
+        let (t, p) = title_and_preview(
+            "\n%% 메모\n# 1장 **바다**\n\n파도가 친다 ++x++.\n둘째 줄",
+            100,
+        );
+        assert_eq!(t, "1장 바다");
+        assert_eq!(p, "파도가 친다 . 둘째 줄");
+        assert_eq!(title_and_preview("", 10), (String::new(), String::new()));
+    }
+}
