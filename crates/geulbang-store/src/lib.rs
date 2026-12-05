@@ -5,6 +5,7 @@
 //! - 지우기는 휴지통(`trash/`)으로 옮기기만. 영구 삭제는 따로
 //! - 비상 저널: 저장 전에 고친 글을 먼저 저널에 남겨, 강제 종료 뒤 되살린다
 
+pub mod groups;
 pub mod journal;
 
 use geulbang_core::SheetInfo;
