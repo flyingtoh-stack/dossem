@@ -242,6 +242,36 @@ fn writing_history(st: State<AppState>, days: u32) -> R<Vec<extras::DayCount>> {
     st.writing_history(days)
 }
 #[tauri::command]
+fn rename_project(st: State<AppState>, project: String, name: String) -> R<()> {
+    st.rename_project(&project, &name)
+}
+#[tauri::command]
+fn set_project_archived(st: State<AppState>, project: String, archived: bool) -> R<()> {
+    st.set_project_archived(&project, archived)
+}
+#[tauri::command]
+fn templates(st: State<AppState>, project: String) -> R<Vec<SheetRow>> {
+    st.templates(&project)
+}
+#[tauri::command]
+fn new_from_template(st: State<AppState>, template: String, group: String) -> R<SheetRow> {
+    st.new_from_template(&template, &group)
+}
+#[tauri::command]
+fn export_file(
+    st: State<AppState>,
+    paths: Vec<String>,
+    format: String,
+    title: String,
+    dest: String,
+) -> R<()> {
+    st.export_file(&paths, &format, &title, &dest)
+}
+#[tauri::command]
+fn print_page(window: tauri::WebviewWindow) -> R<()> {
+    window.print().map_err(|x| x.to_string())
+}
+#[tauri::command]
 fn open_path(app: tauri::AppHandle, path: String) -> R<()> {
     use tauri_plugin_opener::OpenerExt;
     app.opener()
@@ -366,7 +396,13 @@ pub fn run() {
             project_stats,
             set_project_goal,
             writing_history,
-            open_path
+            open_path,
+            rename_project,
+            set_project_archived,
+            templates,
+            new_from_template,
+            export_file,
+            print_page
         ])
         .build(tauri::generate_context!())
         .expect("글방 v2를 시작하지 못했습니다");

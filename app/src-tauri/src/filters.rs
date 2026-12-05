@@ -74,7 +74,7 @@ impl AppState {
         let day = today();
         let mut rows = Vec::new();
         for dir in self.lib.sheets_under(self.lib.root()).map_err(e)? {
-            if dir.starts_with(&trash) {
+            if dir.starts_with(&trash) || dir.parent().is_some_and(|g| g.ends_with("templates")) {
                 continue;
             }
             let Ok((info, text)) = self.lib.load_sheet(&dir) else {

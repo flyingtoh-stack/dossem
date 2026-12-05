@@ -13,6 +13,7 @@ export interface ProjectView {
   archived: boolean;
   main: string;
   extras: string;
+  templates: string;
   groups: TreeNode[];
 }
 export interface LibraryTree {
@@ -117,7 +118,11 @@ export interface Api {
   setFlags(path: string, f: { material?: boolean; favorite?: boolean; keywords?: string[] }): Promise<SheetRow>;
   quickOpen(query: string): Promise<Found[]>;
   search(query: string): Promise<Found[]>;
-  exportSheets(paths: string[], format: 'md' | 'txt' | 'html', title: string): Promise<string>;
+  exportSheets(paths: string[], format: 'md' | 'txt' | 'html' | 'fragment', title: string): Promise<string>;
+  /** DOCX·ePub: 저장할 곳을 묻고 파일로 (취소하면 false) */
+  exportFile(paths: string[], format: 'docx' | 'epub', title: string): Promise<boolean>;
+  /** HTML을 인쇄 창으로 (Mac: ‘PDF로 저장’) */
+  printHtml(html: string): Promise<void>;
   saveFileAs(content: string, defaultName: string, ext: string): Promise<boolean>;
   setGoal(path: string, goal: Goal | null): Promise<SheetRow>;
   goalView(path: string): Promise<GoalView | null>;
@@ -161,6 +166,11 @@ export interface Api {
   setProjectGoal(project: string, goal: Goal | null): Promise<ProjectStats>;
   writingHistory(days: number): Promise<DayCount[]>;
   openPath(path: string): Promise<void>;
+  // 프로젝트 메뉴·템플릿
+  renameProject(project: string, name: string): Promise<void>;
+  setProjectArchived(project: string, archived: boolean): Promise<void>;
+  templates(project: string): Promise<SheetRow[]>;
+  newFromTemplate(template: string, group: string): Promise<SheetRow>;
   // 업데이트
   appVersion(): Promise<string>;
   checkUpdate(): Promise<UpdateInfo>;
@@ -197,6 +207,17 @@ export interface UpdateInfo {
 
 export const isTextFile = (p: string) => /\.(md|markdown|txt|text)$/i.test(p);
 
+/** 인쇄용 칸 채우기 (화면에는 안 보이고 인쇄할 때만 나옴) */
+function fillPrintRoot(html: string, src: (abs: string) => string) {
+  let el = document.getElementById('print-root');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'print-root';
+    document.body.appendChild(el);
+  }
+  el.innerHTML = html.replace(/<img src="(\/[^"]+)"/g, (_, p: string) => `<img src="${src(p.replace(/&amp;/g, '&'))}"`);
+}
+
 /** 그림 바이트 → base64 (큰 그림도 끊어서) */
 async function toBase64(b: Blob): Promise<string> {
   const bytes = new Uint8Array(await b.arrayBuffer());
@@ -226,6 +247,19 @@ const tauriApi: Api = {
     if (!path) return false;
     await invoke('write_file', { path, content });
     return true;
+  },
+  exportFile: async (paths, format, title) => {
+    const { save } = await import('@tauri-apps/plugin-dialog');
+    const dest = await save({ defaultPath: `${title}.${format}`, filters: [{ name: format === 'docx' ? 'Word 문서' : 'ePub 전자책', extensions: [format] }] });
+    if (!dest) return false;
+    await invoke('export_file', { paths, format, title, dest });
+    return true;
+  },
+  printHtml: async (html) => {
+    fillPrintRoot(html, (p) => convertFileSrc(p));
+    // 그림이 다 읽힌 뒤 인쇄
+    await Promise.all([...document.querySelectorAll<HTMLImageElement>('#print-root img')].map((i) => (i.complete ? null : new Promise((r) => ((i.onload = r), (i.onerror = r))))));
+    await invoke('print_page');
   },
   setGoal: (path, goal) => invoke('set_goal', { path, goal }),
   goalView: (path) => invoke('goal_view', { path }),
@@ -281,6 +315,10 @@ const tauriApi: Api = {
   setProjectGoal: (project, goal) => invoke('set_project_goal', { project, goal }),
   writingHistory: (days) => invoke('writing_history', { days }),
   openPath: (path) => invoke('open_path', { path }),
+  renameProject: (project, name) => invoke('rename_project', { project, name }),
+  setProjectArchived: (project, archived) => invoke('set_project_archived', { project, archived }),
+  templates: (project) => invoke('templates', { project }),
+  newFromTemplate: (template, group) => invoke('new_from_template', { template, group }),
   appVersion: () => invoke('app_version'),
   checkUpdate: () => invoke('check_update'),
   installUpdate: (assetUrl, shaUrl) => invoke('install_update', { assetUrl, shaUrl }),
@@ -305,7 +343,7 @@ function memoryApi(): Api {
     notes: '/lib/notes',
     trash: '/lib/trash',
     groups: [{ path: '/lib/notes/g1', name: '수필', icon: null, children: [] }],
-    projects: [{ path: '/lib/projects/p1', name: '장편소설', archived: false, main: '/lib/projects/p1/main', extras: '/lib/projects/p1/extras', groups: [] }],
+    projects: [{ path: '/lib/projects/p1', name: '장편소설', archived: false, main: '/lib/projects/p1/main', extras: '/lib/projects/p1/extras', templates: '/lib/projects/p1/templates', groups: [] }],
   };
   const add = (group: string, text: string) => {
     const id = `s${++n}`;
@@ -356,7 +394,7 @@ function memoryApi(): Api {
     },
     newProject: async (name) => {
       const p = `/lib/projects/p${++n}`;
-      tree.projects.push({ path: p, name, archived: false, main: `${p}/main`, extras: `${p}/extras`, groups: [] });
+      tree.projects.push({ path: p, name, archived: false, main: `${p}/main`, extras: `${p}/extras`, templates: `${p}/templates`, groups: [] });
       return p;
     },
     trashSheet: async (p) => {
@@ -381,6 +419,11 @@ function memoryApi(): Api {
     quickOpen: async (q) => [...sheets.values()].filter((s) => s.group !== tree.trash).map(row).filter((r) => r.title.includes(q) || !q).map((r) => ({ path: r.path, title: r.title, snippet: r.preview, score: 1 })),
     search: async (q) => [...sheets.values()].filter((s) => s.group !== tree.trash && q && s.text.includes(q)).map(row).map((r) => ({ path: r.path, title: r.title, snippet: r.preview, score: 1 })),
     exportSheets: async (paths) => paths.map((p) => get(p).text).join('\n\n'),
+    exportFile: async () => false,
+    printHtml: async (html) => {
+      fillPrintRoot(html, (p) => p);
+      window.print();
+    },
     saveFileAs: async () => true,
     setGoal: async (p, goal) => {
       goals.set(p, goal);
@@ -461,6 +504,16 @@ function memoryApi(): Api {
         return { date: d.toISOString().slice(0, 10), count: i === days - 1 ? 0 : Math.round(Math.abs(Math.sin(i)) * 800) };
       }),
     openPath: async () => {},
+    renameProject: async (proj, name) => {
+      const p = tree.projects.find((x) => x.path === proj);
+      if (p) p.name = name;
+    },
+    setProjectArchived: async (proj, a) => {
+      const p = tree.projects.find((x) => x.path === proj);
+      if (p) p.archived = a;
+    },
+    templates: async (proj) => [...sheets.values()].filter((s) => s.group === `${proj}/templates`).map(row),
+    newFromTemplate: async (tpl, group) => row(add(group, get(tpl).text.replace('{{날짜}}', new Date().toISOString().slice(0, 10)))),
     appVersion: async () => '미리보기',
     checkUpdate: async () => ({ current: '미리보기', latest: null, available: false, notes: '', assetUrl: null, shaUrl: null }),
     installUpdate: async () => {},

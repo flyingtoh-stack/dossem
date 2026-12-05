@@ -1,6 +1,6 @@
 [package]
 name = "geulbang-export"
-description = "글방 v2 내보내기: Markdown·HTML·일반 텍스트 (PDF·DOCX·ePub은 다음 단계)"
+description = "글방 v2 내보내기: Markdown·HTML·일반 텍스트·DOCX·ePub (PDF는 앱의 인쇄로)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,3 +8,5 @@ publish.workspace = true
 
 [dependencies]
 geulbang-markup = { path = "../geulbang-markup" }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+imagesize = "0.13"
