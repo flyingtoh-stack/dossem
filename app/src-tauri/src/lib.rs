@@ -43,7 +43,7 @@ fn new_project(st: State<AppState>, name: String) -> R<String> {
     st.new_project(&name)
 }
 #[tauri::command]
-fn trash_sheet(st: State<AppState>, path: String) -> R<()> {
+fn trash_sheet(st: State<AppState>, path: String) -> R<String> {
     st.trash(&path)
 }
 #[tauri::command]
@@ -138,7 +138,7 @@ fn new_file(st: State<AppState>, dir: String, text: Option<String>) -> R<SheetRo
     st.new_file(&dir, text.as_deref().unwrap_or(""))
 }
 #[tauri::command]
-fn trash_file(st: State<AppState>, path: String) -> R<()> {
+fn trash_file(st: State<AppState>, path: String) -> R<String> {
     st.trash_file(&path)
 }
 #[tauri::command]
@@ -343,8 +343,10 @@ async fn install_update(
     asset_url: String,
     sha_url: String,
 ) -> R<()> {
-    let bundle = updater::current_bundle()
+    let running = updater::current_bundle()
         .ok_or("응용 프로그램 폴더의 글방 v2 앱에서만 업데이트할 수 있습니다")?;
+    // .dmg 안이나 ‘격리 실행’ 중이면 응용 프로그램 폴더에 설치
+    let bundle = updater::install_target(&running, std::path::Path::new("/Applications"));
     // 바꾸기 전에 ① 원고 백업 ② 쓰던 앱을 ‘이전 버전’에 보관
     st.backup_now()?;
     let ver = app.package_info().version.to_string();
@@ -353,7 +355,7 @@ async fn install_update(
     let b2 = bundle.clone();
     tauri::async_runtime::spawn_blocking(move || -> R<()> {
         let new_app = updater::download_and_unpack(&asset_url, &sha_url, &work)?;
-        updater::swap(&b2, &new_app, Some(&keep))
+        updater::install(&b2, &new_app, Some(&keep))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -405,6 +407,12 @@ async fn publish_sheets(app: tauri::AppHandle, req: publish::PublishReq) -> R<pu
 /// 업데이트 때 보관한 이전 버전 앱들이 있는 곳
 fn previous_versions_dir(st: &AppState) -> std::path::PathBuf {
     st.data.join("이전 버전")
+}
+/// 지금 앱이 .dmg 안·‘격리 실행’ 같은 고칠 수 없는 자리에서 돌고 있는가
+#[tauri::command]
+fn running_readonly() -> bool {
+    cfg!(target_os = "macos")
+        && updater::current_bundle().is_some_and(|b| updater::is_readonly_location(&b))
 }
 /// 이전 버전 보관함을 Finder로 열기
 #[tauri::command]
@@ -516,7 +524,8 @@ pub fn run() {
             delete_export_style,
             print_css,
             style_css,
-            installed_fonts
+            installed_fonts,
+            running_readonly
         ])
         .build(tauri::generate_context!())
         .expect("글방 v2를 시작하지 못했습니다");

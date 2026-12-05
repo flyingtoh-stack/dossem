@@ -39,6 +39,8 @@ interface Props {
   onTyping?(): void;
   /** 붙여 넣은 그림 저장 → 본문에 넣을 경로 (못 하면 null) */
   onPasteImage?(file: File): Promise<string | null>;
+  /** 열 때 에디터로 초점을 옮길지 (목록에서 고를 때는 목록에 둠) */
+  focusOnOpen?(): boolean;
   handle: Ref<EditorHandle>;
 }
 
@@ -118,7 +120,7 @@ function continueList(view: EditorView): boolean {
   return true;
 }
 
-export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc, onOpenUrl, onSelection, onTyping, onPasteImage, handle }: Props) {
+export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc, onOpenUrl, onSelection, onTyping, onPasteImage, focusOnOpen, handle }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const prefsRef = useRef(prefs);
@@ -131,8 +133,8 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
   statsRef.current = onStats;
   const cursorRef = useRef(onCursor);
   cursorRef.current = onCursor;
-  const extra = useRef({ imageSrc, onOpenUrl, onSelection, onTyping, onPasteImage });
-  extra.current = { imageSrc, onOpenUrl, onSelection, onTyping, onPasteImage };
+  const extra = useRef({ imageSrc, onOpenUrl, onSelection, onTyping, onPasteImage, focusOnOpen });
+  extra.current = { imageSrc, onOpenUrl, onSelection, onTyping, onPasteImage, focusOnOpen };
 
   const flush = async () => {
     const v = view.current;
@@ -213,11 +215,13 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
     });
     const v = new EditorView({ state, parent: el });
     view.current = v;
-    // 화면이 다 그려진 뒤 초점 (Safari 엔진은 바로 부르면 무시하기도 함)
-    v.focus();
-    requestAnimationFrame(() => {
-      if (view.current === v && !v.hasFocus) v.focus();
-    });
+    // 화면이 다 그려진 뒤 초점 (Safari 엔진은 바로 부르면 무시하기도 함). 목록에서 고른 경우는 목록에 둠
+    if (extra.current.focusOnOpen?.() !== false) {
+      v.focus();
+      requestAnimationFrame(() => {
+        if (view.current === v && !v.hasFocus) v.focus();
+      });
+    }
     return () => {
       // 떠나기 전에 남은 저장
       const p = pending.current;

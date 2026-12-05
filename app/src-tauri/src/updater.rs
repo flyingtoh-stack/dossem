@@ -142,6 +142,60 @@ pub fn current_bundle() -> Option<PathBuf> {
     (b.extension().and_then(|x| x.to_str()) == Some("app")).then_some(b)
 }
 
+/// 지금 앱이 고칠 수 없는 곳에서 실행 중인가 — .dmg 안(/Volumes), 맥의 ‘격리 실행’(AppTranslocation), 쓰기 막힌 폴더
+pub fn is_readonly_location(bundle: &Path) -> bool {
+    let s = bundle.to_string_lossy();
+    if s.contains("/AppTranslocation/") || bundle.starts_with("/Volumes") {
+        return true;
+    }
+    let Some(dir) = bundle.parent() else {
+        return true;
+    };
+    let probe = dir.join(format!(".geulbang-write-test-{}", std::process::id()));
+    match std::fs::write(&probe, b"x") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            false
+        }
+        Err(_) => true,
+    }
+}
+
+/// 새 앱을 둘 자리: 지금 자리를 고칠 수 있으면 거기, 아니면 응용 프로그램 폴더(`apps`)
+pub fn install_target(current: &Path, apps: &Path) -> PathBuf {
+    if is_readonly_location(current) {
+        apps.join(
+            current
+                .file_name()
+                .unwrap_or_else(|| std::ffi::OsStr::new("글방 v2.app")),
+        )
+    } else {
+        current.to_path_buf()
+    }
+}
+
+/// 새 앱 설치: 그 자리에 앱이 있으면 바꿔치기(쓰던 앱은 `keep`에 보관), 없으면 새로 넣기.
+/// 맥이 다시 ‘격리 실행’하지 않게 격리 표시(quarantine)를 지운다.
+pub fn install(target: &Path, new_app: &Path, keep: Option<&Path>) -> Result<(), String> {
+    if target.exists() {
+        swap(target, new_app, keep)?;
+    } else {
+        if let Some(dir) = target.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("응용 프로그램 폴더에 넣지 못함: {e}"))?;
+        }
+        move_dir(new_app, target).map_err(|e| format!("응용 프로그램 폴더에 넣지 못함: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("xattr")
+            .args(["-dr", "com.apple.quarantine"])
+            .arg(target)
+            .status();
+    }
+    Ok(())
+}
+
 /// 지금 앱을 새 앱으로 바꿔치기. 실패하면 원래 앱을 되돌린다.
 /// `keep`이 있으면 쓰던 앱을 그 자리(버전 이름)에 보관하고, 그 폴더에는 최근 3개만 남긴다.
 pub fn swap(current: &Path, new_app: &Path, keep: Option<&Path>) -> Result<(), String> {
@@ -233,6 +287,29 @@ mod tests {
         assert!(newer("v1.0.0", "0.9.0"));
         assert!(!newer("0.2.0", "0.2.0"));
         assert!(!newer("0.1.9", "0.2.0"));
+    }
+
+    #[test]
+    fn readonly_locations_install_to_applications() {
+        let t = tempfile::tempdir().unwrap();
+        let apps = t.path().join("Applications");
+        let tl = Path::new("/private/var/folders/x/AppTranslocation/ABC/d/글방 v2.app");
+        assert_eq!(install_target(tl, &apps), apps.join("글방 v2.app"));
+        let dmg = Path::new("/Volumes/글방 v2/글방 v2.app");
+        assert_eq!(install_target(dmg, &apps), apps.join("글방 v2.app"));
+        let ok = t.path().join("Apps2/글방 v2.app");
+        std::fs::create_dir_all(&ok).unwrap();
+        assert_eq!(install_target(&ok, &apps), ok, "쓸 수 있는 자리면 그대로");
+        // 새로 넣기 (응용 프로그램 폴더에 아직 없을 때)
+        let new_app = t.path().join("work/글방 v2.app/Contents");
+        std::fs::create_dir_all(&new_app).unwrap();
+        std::fs::write(new_app.join("v"), "new").unwrap();
+        let target = apps.join("글방 v2.app");
+        install(&target, &t.path().join("work/글방 v2.app"), None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(target.join("Contents/v")).unwrap(),
+            "new"
+        );
     }
 
     #[test]
