@@ -1,6 +1,7 @@
 //! 앱 동작 — Tauri와 떨어진 순수 Rust (테스트 가능). 명령(commands)은 이 함수들을 부르기만 한다.
 
-use geulbang_core::{order, GroupInfo, ProjectInfo, SheetInfo, SortMode};
+use geulbang_core::goals::{self, History};
+use geulbang_core::{order, Goal, GoalMetric, GroupInfo, ProjectInfo, SheetInfo, SortMode};
 use geulbang_markup::{stats, title_and_preview};
 use geulbang_search::Index;
 use geulbang_store::{journal::Journal, Library, SHEET_EXT};
@@ -17,6 +18,8 @@ pub struct AppState {
     /// 시트 id → 폴더
     pub paths: Mutex<HashMap<String, PathBuf>>,
     pub backups: PathBuf,
+    /// 이 기기 id (쓰기 기록 파일 이름)
+    pub device: String,
 }
 
 pub type R<T> = Result<T, String>;
@@ -134,7 +137,17 @@ impl AppState {
         let lib = Library::open(&root).map_err(e)?;
         std::fs::create_dir_all(root.join("projects")).map_err(e)?;
         let journal = Journal::open(data.join("journal")).map_err(e)?;
+        let device_file = data.join("device-id");
+        let device = match std::fs::read_to_string(&device_file) {
+            Ok(d) if !d.trim().is_empty() => d.trim().to_string(),
+            _ => {
+                let d = geulbang_core::new_id();
+                geulbang_store::write_atomic(&device_file, d.as_bytes()).map_err(e)?;
+                d
+            }
+        };
         let st = Self {
+            device,
             lib,
             journal,
             index: Mutex::new(Index::new()),
@@ -297,6 +310,10 @@ impl AppState {
             .save_sheet(dir.parent().ok_or("잘못된 경로")?, &info, text)
             .map_err(e)?;
         self.journal.clear(&info.id).map_err(e)?;
+        if !info.material {
+            let delta = stats(text).chars as i64 - stats(&old).chars as i64;
+            self.record_history(delta)?;
+        }
         let (title, _) = title_and_preview(text, 0);
         self.index.lock().unwrap().upsert(&info.id, &title, text);
         Ok(self.row(&dir, info, text))
@@ -492,6 +509,155 @@ impl AppState {
     }
 }
 
+impl AppState {
+    fn history_file(&self) -> PathBuf {
+        self.lib
+            .root()
+            .join("history")
+            .join(format!("{}.json", self.device))
+    }
+
+    /// 오늘 쓴 양을 이 기기 기록 파일에 더한다
+    fn record_history(&self, delta: i64) -> R<()> {
+        if delta == 0 {
+            return Ok(());
+        }
+        let f = self.history_file();
+        let mut h: History = std::fs::read(&f)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        h.record(&today(), delta);
+        geulbang_store::write_atomic(&f, serde_json::to_string(&h).map_err(e)?.as_bytes())
+            .map_err(e)
+    }
+
+    /// 모든 기기 기록 합치기
+    pub fn history(&self) -> R<History> {
+        let dir = self.lib.root().join("history");
+        let mut all = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for en in rd.flatten() {
+                if let Ok(h) =
+                    serde_json::from_slice::<History>(&std::fs::read(en.path()).unwrap_or_default())
+                {
+                    all.push(h);
+                }
+            }
+        }
+        Ok(History::merge(all.iter()))
+    }
+
+    pub fn set_goal(&self, path: &str, goal: Option<Goal>) -> R<SheetRow> {
+        self.save_info(path, |i| i.goal = goal)
+    }
+
+    /// 시트 목표 상태 (목표가 없으면 None)
+    pub fn goal_view(&self, path: &str) -> R<Option<GoalView>> {
+        let (info, text) = self.lib.load_sheet(Path::new(path)).map_err(e)?;
+        let Some(goal) = info.goal else {
+            return Ok(None);
+        };
+        let st = stats(&text);
+        let current = metric_value(goal.metric, &st);
+        let p = goals::progress(&goal, current);
+        let written_today = self.history()?.sum(&today(), &today()).max(0) as u32;
+        let before = current.saturating_sub(if goal.metric == GoalMetric::Chars {
+            written_today
+        } else {
+            0
+        });
+        let daily = goals::daily_target(&goal, &today(), before, current - before);
+        Ok(Some(GoalView {
+            current,
+            target: goal.target,
+            ratio: p.ratio,
+            state: p.state,
+            daily_left: daily,
+            goal,
+        }))
+    }
+
+    /// 커서 자리(UTF-16)에서 나누기: 뒷부분이 바로 아래 새 시트로
+    pub fn split(&self, path: &str, at_utf16: usize) -> R<SheetRow> {
+        let dir = PathBuf::from(path);
+        let (info, text) = self.lib.load_sheet(&dir).map_err(e)?;
+        let at = utf16_to_byte(&text, at_utf16);
+        let (head, tail) = text.split_at(at);
+        let group = dir.parent().ok_or("잘못된 경로")?;
+        let siblings = self.lib.list_sheets(group).map_err(e)?;
+        let next = siblings
+            .iter()
+            .map(|(_, i)| &i.order)
+            .filter(|o| **o > info.order)
+            .min()
+            .cloned();
+        let tail = tail.trim_start_matches('\n').to_string();
+        self.save(path, head.trim_end())?;
+        let row = self.new_sheet(&s(group), &tail)?;
+        let new_dir = PathBuf::from(&row.path);
+        let (mut ninfo, ntext) = self.lib.load_sheet(&new_dir).map_err(e)?;
+        ninfo.order = order::between(Some(&info.order), next.as_deref());
+        self.lib.save_sheet(group, &ninfo, &ntext).map_err(e)?;
+        Ok(self.row(&new_dir, ninfo, &ntext))
+    }
+
+    /// 합치기: 첫 시트에 나머지를 차례로 붙이고, 나머지는 휴지통으로
+    pub fn merge(&self, paths: &[String]) -> R<SheetRow> {
+        let (first, rest) = paths.split_first().ok_or("합칠 시트가 없습니다")?;
+        let mut text = self.lib.load_sheet(Path::new(first)).map_err(e)?.1;
+        for p in rest {
+            let t = self.lib.load_sheet(Path::new(p)).map_err(e)?.1;
+            text = format!("{}\n\n{}", text.trim_end(), t.trim_start());
+        }
+        let row = self.save(first, &text)?;
+        for p in rest {
+            self.trash(p)?;
+        }
+        Ok(row)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalView {
+    pub goal: Goal,
+    pub current: u32,
+    pub target: u32,
+    pub ratio: f64,
+    pub state: goals::GoalState,
+    /// 오늘 더 써야 할 양 (마감·쓰는 날이 아니면 None)
+    pub daily_left: Option<u32>,
+}
+
+fn metric_value(m: GoalMetric, st: &geulbang_markup::Stats) -> u32 {
+    (match m {
+        GoalMetric::Chars => st.chars,
+        GoalMetric::CharsNoSpace => st.chars_no_space,
+        GoalMetric::Words => st.words,
+        GoalMetric::Sentences => st.sentences,
+        GoalMetric::Paragraphs => st.paragraphs,
+        GoalMetric::ManuscriptPages => st.manuscript_pages,
+        GoalMetric::ReadingMinutes => st.reading_seconds.div_ceil(60),
+    }) as u32
+}
+
+fn utf16_to_byte(text: &str, u: usize) -> usize {
+    let mut acc = 0;
+    for (b, c) in text.char_indices() {
+        if acc >= u {
+            return b;
+        }
+        acc += c.len_utf16();
+    }
+    text.len()
+}
+
+/// 오늘 날짜 (UTC 기준 YYYY-MM-DD)
+fn today() -> String {
+    now_rfc3339()[..10].to_string()
+}
+
 /// 시트 폴더인가
 pub fn is_sheet(p: &Path) -> bool {
     p.extension().and_then(|x| x.to_str()) == Some(SHEET_EXT)
@@ -569,6 +735,43 @@ mod tests {
         let st = AppState::open(lib, data).unwrap();
         assert_eq!(st.load(&path).unwrap().text, "쓰던 글");
         assert!(st.journal.pending().unwrap().is_empty());
+    }
+
+    #[test]
+    fn goals_split_merge_history() {
+        let (_t, st) = state();
+        let inbox = st.tree().unwrap().inbox;
+        let a = st.new_sheet(&inbox, "").unwrap();
+        st.save(&a.path, "# 가\n첫 문단\n\n둘째 문단").unwrap();
+        assert!(st.history().unwrap().days.values().sum::<i64>() > 0);
+        let goal = Goal {
+            kind: geulbang_core::GoalKind::AtLeast,
+            metric: GoalMetric::Chars,
+            target: 10,
+            deadline: None,
+            days: vec![],
+        };
+        st.set_goal(&a.path, Some(goal)).unwrap();
+        let gv = st.goal_view(&a.path).unwrap().unwrap();
+        assert!(gv.current >= 10 && gv.ratio >= 1.0);
+        // ‘둘째’ 앞에서 나누기 (UTF-16 위치)
+        let text = st.load(&a.path).unwrap().text;
+        let at = text.find("둘째").unwrap();
+        let at16 = text[..at].encode_utf16().count();
+        let b = st.split(&a.path, at16).unwrap();
+        assert_eq!(st.load(&b.path).unwrap().text, "둘째 문단");
+        let rows = st.sheets(&inbox, false).unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.path.clone()).collect::<Vec<_>>(),
+            [a.path.clone(), b.path.clone()]
+        );
+        let m = st.merge(&[a.path.clone(), b.path.clone()]).unwrap();
+        assert!(st
+            .load(&m.path)
+            .unwrap()
+            .text
+            .ends_with("첫 문단\n\n둘째 문단"));
+        assert_eq!(st.sheets(&inbox, false).unwrap().len(), 1);
     }
 
     #[test]

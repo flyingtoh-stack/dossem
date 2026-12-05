@@ -1,6 +1,6 @@
 // 글방 v2 화면: 라이브러리 │ 시트 목록 │ 에디터 │ 대시보드 — 첫 화면은 ‘메모’와 ‘프로젝트’ 두 묶음만.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, inTauri, type LibraryTree, type SheetRow, type TreeNode, type ProjectView } from './api';
+import { api, inTauri, type Goal, type GoalView, type LibraryTree, type SheetRow, type TreeNode, type ProjectView } from './api';
 import { Editor, type EditorHandle, type EditorPrefs } from './Editor';
 import { Palette, MARKUPS } from './Palette';
 import type { Line, Stats } from './markup';
@@ -55,6 +55,15 @@ export function App() {
   const [filter, setFilter] = useState('');
   const [toast, setToast] = useState('');
   const [collapsed, setCollapsed] = useState<{ memo: boolean; projects: boolean }>({ memo: false, projects: false });
+  const [picked, setPicked] = useState<string[]>([]);
+  const [goalView, setGoalView] = useState<GoalView | null>(null);
+  const [sort, setSort] = useState<Record<string, 'manual' | 'modified' | 'created' | 'title'>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('gb.sort.v1') ?? '{}');
+    } catch {
+      return {};
+    }
+  });
   const editor = useRef<EditorHandle>(null);
 
   const say = (m: string) => {
@@ -205,15 +214,54 @@ export function App() {
       else if (k === 'i' && current) hit(() => editor.current?.wrap('_'));
       else if (k === 'k' && current) hit(() => editor.current?.wrap('[', '](https://)'));
       else if (k === ',') hit(() => setSettings((s) => !s));
+      else if (k === 'j' && picked.length > 1) hit(() => void mergePicked());
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   });
 
+  const sortMode = (place && sort[place.path]) || 'manual';
   const visibleRows = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    return q ? rows.filter((r) => `${r.title} ${r.preview} ${r.keywords.join(' ')}`.toLowerCase().includes(q)) : rows;
-  }, [rows, filter]);
+    const list = q ? rows.filter((r) => `${r.title} ${r.preview} ${r.keywords.join(' ')}`.toLowerCase().includes(q)) : [...rows];
+    if (sortMode === 'modified') list.sort((a, b) => b.modified.localeCompare(a.modified));
+    else if (sortMode === 'created') list.sort((a, b) => b.created.localeCompare(a.created));
+    else if (sortMode === 'title') list.sort((a, b) => a.title.localeCompare(b.title, 'ko'));
+    return list;
+  }, [rows, filter, sortMode]);
+
+  const setSortMode = (m: 'manual' | 'modified' | 'created' | 'title') => {
+    if (!place) return;
+    const next = { ...sort, [place.path]: m };
+    setSort(next);
+    localStorage.setItem('gb.sort.v1', JSON.stringify(next));
+  };
+
+  // 목표 상태 (시트가 바뀌거나 저장될 때)
+  useEffect(() => {
+    if (!current) return setGoalView(null);
+    void api.goalView(current.path).then(setGoalView);
+  }, [current, rows]);
+
+  const mergePicked = async () => {
+    if (picked.length < 2) return;
+    await editor.current?.flush();
+    const ordered = visibleRows.filter((r) => picked.includes(r.path)).map((r) => r.path);
+    const r = await api.mergeSheets(ordered);
+    setPicked([]);
+    await reloadRows();
+    await open(r.path);
+    say(`시트 ${ordered.length}개를 합쳤습니다`);
+  };
+
+  const splitHere = async () => {
+    if (!current) return;
+    await editor.current?.flush();
+    const r = await api.splitSheet(current.path, cursor);
+    await reloadRows();
+    await open(r.path);
+    say('커서 자리에서 나눴습니다');
+  };
 
   const outline = useMemo(() => lines.filter((l) => l.k.t === 'heading'), [lines]);
   const currentRow = rows.find((r) => r.path === current?.path);
@@ -310,6 +358,12 @@ export function App() {
         <section className="list" aria-label="시트 목록">
           <header>
             <input className="filter" placeholder={`${place?.name ?? ''} 안에서 찾기`} value={filter} onChange={(e) => setFilter(e.target.value)} />
+            <select className="sort" title="정렬" value={sortMode} onChange={(e) => setSortMode(e.target.value as typeof sortMode)}>
+              <option value="manual">수동</option>
+              <option value="modified">고친 날</option>
+              <option value="created">만든 날</option>
+              <option value="title">제목</option>
+            </select>
             {place?.kind === 'group' && (
               <button className="icon" title="새 시트 (⌘N)" onClick={() => void newSheet()}>
                 ✎
@@ -318,7 +372,19 @@ export function App() {
           </header>
           <div className="rows">
             {visibleRows.map((r) => (
-              <button key={r.path} className={`sheet${current?.path === r.path ? ' sel' : ''}${r.material ? ' material' : ''}`} onClick={() => void open(r.path)}>
+              <button
+                key={r.path}
+                className={`sheet${current?.path === r.path ? ' sel' : ''}${picked.includes(r.path) ? ' picked' : ''}${r.material ? ' material' : ''}`}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey) {
+                    const base = picked.length ? picked : current ? [current.path] : [];
+                    setPicked(base.includes(r.path) ? base.filter((x) => x !== r.path) : [...base, r.path]);
+                    return;
+                  }
+                  setPicked([]);
+                  void open(r.path);
+                }}
+              >
                 <b>{r.title || '(제목 없음)'}</b>
                 {r.preview && <span className="pv">{r.preview}</span>}
                 <span className="meta">
@@ -341,6 +407,13 @@ export function App() {
                 )}
               </button>
             ))}
+            {picked.length > 1 && (
+              <div className="picked-bar">
+                {picked.length}개 고름
+                <button onClick={() => void mergePicked()}>합치기 (⌘J)</button>
+                <button onClick={() => setPicked([])}>취소</button>
+              </div>
+            )}
             {!visibleRows.length && <p className="empty">{place?.kind === 'trash' ? '휴지통이 비었습니다' : '시트 없음 — ⌘N 으로 새 시트'}</p>}
           </div>
         </section>
@@ -419,6 +492,13 @@ export function App() {
               <dd>{mmss(stats.readingSeconds)}</dd>
             </dl>
           )}
+          <GoalBox
+            view={goalView}
+            onSet={async (g) => {
+              await api.setGoal(current.path, g);
+              setGoalView(await api.goalView(current.path));
+            }}
+          />
           <h3>아웃라인</h3>
           <ul className="outline">
             {outline.map((h) => (
@@ -438,6 +518,9 @@ export function App() {
             </label>
           </div>
           <KeywordBox row={currentRow} onChange={(r) => setRows((rs) => rs.map((x) => (x.path === r.path ? r : x)))} />
+          <button className="link" onClick={() => void splitHere()}>
+            커서 자리에서 나누기
+          </button>
           <button className="danger" onClick={() => void trashCurrent()}>
             휴지통으로
           </button>
@@ -575,5 +658,92 @@ function KeywordBox({ row, onChange }: { row?: SheetRow; onChange(r: SheetRow): 
         }}
       />
     </div>
+  );
+}
+
+const METRICS: [Goal['metric'], string][] = [
+  ['chars', '글자'],
+  ['charsNoSpace', '공백 뺀 글자'],
+  ['words', '어절'],
+  ['sentences', '문장'],
+  ['paragraphs', '문단'],
+  ['manuscriptPages', '원고지(매)'],
+  ['readingMinutes', '읽기 시간(분)'],
+];
+const DAYS = ['월', '화', '수', '목', '금', '토', '일'];
+
+function GoalBox({ view, onSet }: { view: GoalView | null; onSet(g: Goal | null): Promise<void> }) {
+  const [edit, setEdit] = useState(false);
+  const [g, setG] = useState<Goal>({ type: 'atLeast', metric: 'chars', target: 3000, days: [] });
+  useEffect(() => {
+    if (view) setG(view.goal);
+  }, [view]);
+  if (!edit && !view)
+    return (
+      <>
+        <h3>목표</h3>
+        <button className="link" onClick={() => setEdit(true)}>
+          ◎ 목표 정하기
+        </button>
+      </>
+    );
+  if (!edit && view) {
+    const pct = Math.min(100, Math.round(view.ratio * 100));
+    const label = METRICS.find((m) => m[0] === view.goal.metric)?.[1] ?? '';
+    return (
+      <>
+        <h3>목표</h3>
+        <div className={`goal ${view.state}`} onClick={() => setEdit(true)} title="눌러서 고치기">
+          <div className="bar">
+            <i style={{ width: `${pct}%` }} />
+          </div>
+          <span>
+            {view.current.toLocaleString()} / {view.target.toLocaleString()} {label} ({pct}%)
+            {view.state === 'over' && ' — 넘었습니다'}
+          </span>
+          {view.goal.deadline && <span className="sub">마감 {view.goal.deadline}{view.dailyLeft != null ? ` · 오늘 ${view.dailyLeft.toLocaleString()} 더` : ''}</span>}
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <h3>목표</h3>
+      <div className="goal-edit">
+        <select value={g.type} onChange={(e) => setG({ ...g, type: e.target.value as Goal['type'] })}>
+          <option value="atLeast">최소</option>
+          <option value="about">약</option>
+          <option value="atMost">최대</option>
+        </select>
+        <input type="number" min={1} value={g.target} onChange={(e) => setG({ ...g, target: Math.max(1, +e.target.value) })} />
+        <select value={g.metric} onChange={(e) => setG({ ...g, metric: e.target.value as Goal['metric'] })}>
+          {METRICS.map(([k, l]) => (
+            <option key={k} value={k}>
+              {l}
+            </option>
+          ))}
+        </select>
+        <label>
+          마감 <input type="date" value={g.deadline ?? ''} onChange={(e) => setG({ ...g, deadline: e.target.value || undefined })} />
+        </label>
+        <div className="days">
+          {DAYS.map((d, i) => (
+            <label key={d}>
+              <input
+                type="checkbox"
+                checked={(g.days ?? []).includes(i + 1)}
+                onChange={(e) => setG({ ...g, days: e.target.checked ? [...(g.days ?? []), i + 1].sort() : (g.days ?? []).filter((x) => x !== i + 1) })}
+              />
+              {d}
+            </label>
+          ))}
+        </div>
+        <div className="row-btns">
+          <button onClick={() => void onSet(g).then(() => setEdit(false))}>저장</button>
+          {view && <button onClick={() => void onSet(null).then(() => setEdit(false))}>목표 지우기</button>}
+          <button onClick={() => setEdit(false)}>취소</button>
+        </div>
+      </div>
+    </>
   );
 }
