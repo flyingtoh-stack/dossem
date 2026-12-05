@@ -131,6 +131,18 @@ export interface ExportStyle {
   builtin: boolean;
 }
 export type PublishKind = "wordPress" | "ghost" | "microBlog";
+/** 교정 결과 한 가지 */
+export interface ProofIssue {
+  original: string;
+  suggestion: string;
+  reason: string;
+  /** 맞춤법·띄어쓰기·문법·표현 */
+  kind: string;
+  /** 글방 자체 검사(연결 없이)인지 */
+  local?: boolean;
+}
+export type AiKind = "polish" | "shorter" | "longer" | "simpler" | "formal" | "casual" | "summary" | "continue" | "title" | "custom";
+
 export interface PublishAccount {
   id: string;
   kind: PublishKind;
@@ -172,6 +184,12 @@ export interface Api {
   trashSheet(path: string): Promise<string>;
   restoreSheet(path: string): Promise<string>;
   moveSheet(path: string, group: string): Promise<string>;
+  /** 쓰기 도구: 연결 열쇠(키체인) */
+  aiHasKey(): Promise<boolean>;
+  aiSetKey(key: string): Promise<void>;
+  aiDeleteKey(): Promise<void>;
+  aiTool(kind: AiKind, text: string, instruction?: string): Promise<string>;
+  aiProofread(text: string): Promise<ProofIssue[]>;
   /** 끌어 옮기기: group 안 before 앞(없으면 맨 뒤)으로. 새 경로 */
   placeSheet(path: string, group: string, before?: string): Promise<string>;
   /** 그룹을 parent 안 before 앞으로. 새 경로 */
@@ -360,6 +378,11 @@ const tauriApi: Api = {
   trashSheet: (path) => invoke("trash_sheet", { path }),
   restoreSheet: (path) => invoke("restore_sheet", { path }),
   moveSheet: (path, group) => invoke("move_sheet", { path, group }),
+  aiHasKey: () => invoke("ai_has_key"),
+  aiSetKey: (key) => invoke("ai_set_key", { key }),
+  aiDeleteKey: () => invoke("ai_delete_key"),
+  aiTool: (kind, text, instruction) => invoke("ai_tool", { req: { kind, text, instruction: instruction ?? "" } }),
+  aiProofread: (text) => invoke("ai_proofread", { text }),
   placeSheet: (path, group, before) =>
     invoke("place_sheet", { path, group, before: before ?? null }),
   placeGroup: (path, parent, before) =>
@@ -723,6 +746,15 @@ function memoryApi(): Api {
       get(p).group = tree.inbox;
       return p;
     },
+    aiHasKey: async () => false,
+    aiSetKey: async () => {
+      throw new Error("미리보기에서는 연결 열쇠를 저장할 수 없습니다");
+    },
+    aiDeleteKey: async () => {},
+    aiTool: async () => {
+      throw new Error("미리보기에서는 쓰기 도구를 쓸 수 없습니다");
+    },
+    aiProofread: async () => [],
     moveSheet: async (p, g) => {
       get(p).group = g;
       return p;

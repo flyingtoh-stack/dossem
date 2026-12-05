@@ -1,5 +1,6 @@
 //! 글방 v2 — Tauri 껍데기. 명령은 `ops`의 함수를 부르기만 한다.
 
+pub mod ai;
 pub mod arrange;
 pub mod external;
 pub mod extras;
@@ -457,6 +458,30 @@ async fn verify_account(app: tauri::AppHandle, id: String) -> R<String> {
     .map_err(|x| x.to_string())?
 }
 #[tauri::command]
+fn ai_has_key() -> bool {
+    ai::has_key(&publish::Keychain)
+}
+#[tauri::command]
+fn ai_set_key(key: String) -> R<()> {
+    ai::set_key(&publish::Keychain, &key)
+}
+#[tauri::command]
+fn ai_delete_key() -> R<()> {
+    ai::delete_key(&publish::Keychain)
+}
+#[tauri::command]
+async fn ai_tool(req: ai::ToolReq) -> R<String> {
+    tauri::async_runtime::spawn_blocking(move || ai::run_tool(&publish::Keychain, &req))
+        .await
+        .map_err(|x| x.to_string())?
+}
+#[tauri::command]
+async fn ai_proofread(text: String) -> R<Vec<ai::Issue>> {
+    tauri::async_runtime::spawn_blocking(move || ai::proofread(&publish::Keychain, &text))
+        .await
+        .map_err(|x| x.to_string())?
+}
+#[tauri::command]
 async fn publish_sheets(app: tauri::AppHandle, req: publish::PublishReq) -> R<publish::Published> {
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
@@ -584,6 +609,11 @@ pub fn run() {
             print_page,
             open_previous_versions,
             publish_accounts,
+            ai_has_key,
+            ai_set_key,
+            ai_delete_key,
+            ai_tool,
+            ai_proofread,
             save_account,
             delete_account,
             verify_account,
