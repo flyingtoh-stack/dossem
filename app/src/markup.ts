@@ -47,6 +47,7 @@ export function sentenceRanges(line: string): [number, number][] {
 }
 
 const LINE_CLASS: Record<string, string> = {
+  paragraph: 'gb-p',
   quote: 'gb-quote',
   listItem: 'gb-li',
   divider: 'gb-hr',
@@ -75,10 +76,38 @@ class FootnoteWidget extends WidgetType {
   }
 }
 
+/** 본문 그림 미리보기 (그림 줄 아래) */
+class ImageWidget extends WidgetType {
+  constructor(readonly src: string) {
+    super();
+  }
+  eq(o: ImageWidget) {
+    return o.src === this.src;
+  }
+  toDOM() {
+    const wrap = document.createElement('span');
+    wrap.className = 'gb-imgprev';
+    const img = document.createElement('img');
+    img.src = this.src;
+    img.alt = '';
+    img.onerror = () => wrap.classList.add('broken');
+    wrap.appendChild(img);
+    return wrap;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+export interface MarkupOptions {
+  /** 그림 경로 → 화면에 보일 주소 (없으면 미리보기 안 함) */
+  image?(raw: string): string | null;
+}
+
 const syntax = Decoration.mark({ class: 'gb-syntax' });
 const hidden = Decoration.replace({});
 
-function build(view: EditorView, lines: Line[]): DecorationSet {
+function build(view: EditorView, lines: Line[], opts: MarkupOptions): DecorationSet {
   const b = new RangeSetBuilder<Decoration>();
   const doc = view.state.doc;
   const sel = view.state.selection.main;
@@ -105,12 +134,17 @@ function build(view: EditorView, lines: Line[]): DecorationSet {
         marks.push([m.te, m.e, hidden]);
         continue;
       }
+      if (m.k === 'image' && opts.image && m.xs != null && m.xe != null) {
+        const raw = doc.sliceString(m.xs, m.xe).split(' "')[0].trim();
+        const src = opts.image(raw);
+        if (src) marks.push([m.e, m.e, Decoration.widget({ widget: new ImageWidget(src), side: 1 })]);
+      }
       if (m.ts > m.s) marks.push([m.s, m.ts, syntax]);
       if (m.te > m.ts) marks.push([m.ts, m.te, Decoration.mark({ class: `gb-${m.k}` })]);
       if (m.e > m.te) marks.push([m.te, m.e, syntax]);
     }
-    marks.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
-    for (const [s, e, d] of marks) if (e > s && e <= len) b.add(s, e, d);
+    marks.sort((x, y) => x[0] - y[0] || x[2].startSide - y[2].startSide || x[1] - y[1]);
+    for (const [s, e, d] of marks) if ((e > s || (e === s && d.spec.widget)) && e <= len) b.add(s, e, d);
   }
   return b.finish();
 }
@@ -125,14 +159,14 @@ const linesStore = StateField.define<Line[]>({
 });
 
 /** 실시간 마크업 플러그인 */
-export function liveMarkup(onStats: (s: Stats | null, lines: Line[], text: string) => void): Extension {
+export function liveMarkup(onStats: (s: Stats | null, lines: Line[], text: string) => void, opts: MarkupOptions = {}): Extension {
   const plugin = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
       lines: Line[];
       constructor(view: EditorView) {
         this.lines = parse(view.state.doc.toString());
-        this.decorations = build(view, this.lines);
+        this.decorations = build(view, this.lines, opts);
         onStats(statsOf(view.state.doc.toString()), this.lines, view.state.doc.toString());
         if (!ready) void wasmReady.then(() => view.dispatch({ effects: setLines.of(parse(view.state.doc.toString())) }));
       }
@@ -146,7 +180,7 @@ export function liveMarkup(onStats: (s: Stats | null, lines: Line[], text: strin
           onStats(statsOf(text), this.lines, text);
         }
         // 커서가 링크·각주 안으로 들어가면 숨긴 부분을 보여 주므로 선택이 바뀌어도 다시 꾸민다
-        if (u.docChanged || forced || u.selectionSet) this.decorations = build(u.view, this.lines);
+        if (u.docChanged || forced || u.selectionSet) this.decorations = build(u.view, this.lines, opts);
       }
     },
     { decorations: (v) => v.decorations },
@@ -231,5 +265,30 @@ export function fixedScroll(get: () => Fixed): Extension {
       const target = rect.top + sc.clientHeight * ratio;
       sc.scrollTop += coords.top - target;
     });
+  });
+}
+
+/** ⌘(Ctrl)+클릭으로 링크 열기 — [글](주소) 또는 맨 주소 */
+export function linkClick(onOpen: (url: string) => void): Extension {
+  return EditorView.domEventHandlers({
+    mousedown(e, view) {
+      if (!(e.metaKey || e.ctrlKey)) return false;
+      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+      if (pos == null) return false;
+      const line = view.state.doc.lineAt(pos);
+      const off = pos - line.from;
+      const re = /\[[^\]]*\]\(([^)\s]+)[^)]*\)|(https?:\/\/[^\s)]+)/g;
+      for (let m = re.exec(line.text); m; m = re.exec(line.text)) {
+        if (off >= m.index && off <= m.index + m[0].length) {
+          const url = m[1] ?? m[2];
+          if (/^https?:|^mailto:/.test(url)) {
+            e.preventDefault();
+            onOpen(url);
+            return true;
+          }
+        }
+      }
+      return false;
+    },
   });
 }

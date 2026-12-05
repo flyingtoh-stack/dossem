@@ -1,6 +1,7 @@
 //! 글방 v2 — Tauri 껍데기. 명령은 `ops`의 함수를 부르기만 한다.
 
 pub mod external;
+pub mod filters;
 pub mod ops;
 pub mod updater;
 
@@ -144,6 +145,29 @@ fn import_to_inbox(st: State<AppState>, path: String) -> R<SheetRow> {
     st.import_to_inbox(&path)
 }
 #[tauri::command]
+fn list_filters(st: State<AppState>) -> Vec<geulbang_core::filter::Filter> {
+    st.filters()
+}
+#[tauri::command]
+fn save_filter(
+    st: State<AppState>,
+    filter: geulbang_core::filter::Filter,
+) -> R<geulbang_core::filter::Filter> {
+    st.save_filter(filter)
+}
+#[tauri::command]
+fn delete_filter(st: State<AppState>, id: String) -> R<()> {
+    st.delete_filter(&id)
+}
+#[tauri::command]
+fn run_filter(st: State<AppState>, id: String) -> R<Vec<SheetRow>> {
+    st.run_filter(&id)
+}
+#[tauri::command]
+fn new_folder(st: State<AppState>, parent: String, name: String) -> R<String> {
+    st.new_folder(&parent, &name)
+}
+#[tauri::command]
 fn app_version(app: tauri::AppHandle) -> String {
     app.package_info().version.to_string()
 }
@@ -184,6 +208,7 @@ fn backup_now(st: State<AppState>) -> R<()> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let docs = app
                 .path()
@@ -234,7 +259,12 @@ pub fn run() {
             new_file,
             trash_file,
             open_file,
-            import_to_inbox
+            import_to_inbox,
+            list_filters,
+            save_filter,
+            delete_filter,
+            run_filter,
+            new_folder
         ])
         .build(tauri::generate_context!())
         .expect("글방 v2를 시작하지 못했습니다");

@@ -4,7 +4,7 @@ import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, search } from '@codemirror/search';
-import { liveMarkup, focusMode, fixedScroll, type Highlight, type Fixed, type Stats, type Line } from './markup';
+import { liveMarkup, focusMode, fixedScroll, linkClick, type Highlight, type Fixed, type Stats, type Line } from './markup';
 
 export interface EditorPrefs {
   highlight: Highlight;
@@ -27,6 +27,13 @@ interface Props {
   onSave(path: string, text: string): Promise<void>;
   onStats(s: Stats | null, lines: Line[], text: string): void;
   onCursor(pos: number): void;
+  /** 그림 경로 → 화면 주소 */
+  imageSrc?(raw: string): string | null;
+  onOpenUrl?(url: string): void;
+  /** 고른 글이 있는지 (마크업 막대) */
+  onSelection?(has: boolean): void;
+  /** 글자를 쳤을 때 (도구 막대 숨기기) */
+  onTyping?(): void;
   handle: Ref<EditorHandle>;
 }
 
@@ -48,7 +55,7 @@ function continueList(view: EditorView): boolean {
   return true;
 }
 
-export function Editor({ path, text, prefs, onSave, onStats, onCursor, handle }: Props) {
+export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc, onOpenUrl, onSelection, onTyping, handle }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const prefsRef = useRef(prefs);
@@ -61,6 +68,8 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, handle }:
   statsRef.current = onStats;
   const cursorRef = useRef(onCursor);
   cursorRef.current = onCursor;
+  const extra = useRef({ imageSrc, onOpenUrl, onSelection, onTyping });
+  extra.current = { imageSrc, onOpenUrl, onSelection, onTyping };
 
   const flush = async () => {
     const v = view.current;
@@ -99,12 +108,19 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, handle }:
         placeholder('여기에 쓰세요 — 첫 줄이 제목이 됩니다 (# 을 앞에 붙이면 큰 제목)'),
         search({ top: true }),
         keymap.of([{ key: 'Enter', run: continueList }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
-        liveMarkup((s, l, t) => statsRef.current(s, l, t)),
+        liveMarkup((s, l, t) => statsRef.current(s, l, t), { image: (raw) => extra.current.imageSrc?.(raw) ?? null }),
+        linkClick((u) => extra.current.onOpenUrl?.(u)),
         focusComp.current.of(focusExt()),
         EditorView.contentAttributes.of({ spellcheck: 'true', lang: 'ko', autocorrect: 'on' }),
         EditorView.updateListener.of((u) => {
-          if (u.docChanged) schedule(u.view, path);
-          if (u.selectionSet || u.docChanged) cursorRef.current(u.state.selection.main.head);
+          if (u.docChanged) {
+            schedule(u.view, path);
+            extra.current.onTyping?.();
+          }
+          if (u.selectionSet || u.docChanged) {
+            cursorRef.current(u.state.selection.main.head);
+            extra.current.onSelection?.(!u.state.selection.main.empty);
+          }
         }),
       ],
     });

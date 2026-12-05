@@ -82,7 +82,8 @@ impl AppState {
             &self.folders_file(),
             serde_json::to_string(&list).map_err(e)?.as_bytes(),
         )
-        .map_err(e)
+        .map_err(e)?;
+        self.reindex()
     }
 
     pub fn remove_external(&self, folder: &str) -> R<()> {
@@ -95,7 +96,22 @@ impl AppState {
             &self.folders_file(),
             serde_json::to_string(&list).map_err(e)?.as_bytes(),
         )
-        .map_err(e)
+        .map_err(e)?;
+        self.reindex()
+    }
+
+    /// 외부 폴더 안에 새 하위 폴더
+    pub fn new_folder(&self, parent: &str, name: &str) -> R<String> {
+        let name = name.trim().replace(['/', '\\', ':'], "-");
+        if name.is_empty() {
+            return Err("폴더 이름을 넣어 주세요".into());
+        }
+        let p = Path::new(parent).join(&name);
+        if p.exists() {
+            return Err("같은 이름의 폴더가 있습니다".into());
+        }
+        std::fs::create_dir_all(&p).map_err(e)?;
+        Ok(s(&p))
     }
 
     /// 외부 폴더 나무 (하위 폴더 = 그룹, 숨김 폴더 제외)
@@ -186,6 +202,12 @@ impl AppState {
             self.journal.record(&jid, text).map_err(e)?;
             geulbang_store::write_atomic(Path::new(path), text.as_bytes()).map_err(e)?;
             self.journal.clear(&jid).map_err(e)?;
+            let (title, _) = geulbang_markup::title_and_preview(text, 0);
+            self.index.lock().unwrap().upsert(path, &title, text);
+            self.paths
+                .lock()
+                .unwrap()
+                .insert(path.to_string(), PathBuf::from(path));
         }
         let doc = self.load_file(path)?;
         Ok(self.row(Path::new(path), doc.info, &doc.text))
@@ -305,6 +327,11 @@ mod tests {
         assert_eq!(row.title, "메모");
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "# 메모\n고친 줄");
         assert!(st.journal.pending().unwrap().is_empty());
+        // 빠르게 열기·검색에도 나옴
+        assert!(st.search("고친").unwrap().iter().any(|x| x.path == f));
+        assert!(st.quick_open("메모").unwrap().iter().any(|x| x.path == f));
+        let sub = st.new_folder(&s(&docs), "수필").unwrap();
+        assert!(Path::new(&sub).is_dir());
         // 새 글·지우기
         let n = st.new_file(&s(&docs), "새로").unwrap();
         assert!(n.path.ends_with("새 글.md"));

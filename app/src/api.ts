@@ -1,5 +1,5 @@
 // 앱 두뇌(Rust) 부르기. Tauri 안이면 진짜 명령, 브라우저 미리보기면 메모리 흉내(시험·화면 확인용).
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 
 export interface TreeNode {
   path: string;
@@ -98,11 +98,38 @@ export interface Api {
   importToInbox(path: string): Promise<SheetRow>;
   pickFolder(): Promise<string | null>;
   pickFiles(): Promise<string[]>;
+  newFolder(parent: string, name: string): Promise<string>;
+  // 필터
+  listFilters(): Promise<Filter[]>;
+  saveFilter(filter: Filter): Promise<Filter>;
+  deleteFilter(id: string): Promise<void>;
+  runFilter(id: string): Promise<SheetRow[]>;
+  openUrl(url: string): Promise<void>;
+  fileSrc(path: string): string;
   // 업데이트
   appVersion(): Promise<string>;
   checkUpdate(): Promise<UpdateInfo>;
   installUpdate(assetUrl: string, shaUrl: string): Promise<void>;
 }
+
+export type FilterRule =
+  | { t: 'text'; query: string; negate: boolean }
+  | { t: 'keyword'; keyword: string; negate: boolean }
+  | { t: 'createdWithin'; days: number }
+  | { t: 'modifiedWithin'; days: number }
+  | { t: 'material'; is: boolean }
+  | { t: 'favorite'; is: boolean }
+  | { t: 'hasComments'; is: boolean }
+  | { t: 'hasNotes'; is: boolean }
+  | { t: 'hasImages'; is: boolean };
+export interface Filter {
+  id: string;
+  name: string;
+  matchAll: boolean;
+  rules: FilterRule[];
+}
+export const RECENT_FILTER = 'builtin:recent';
+export const FAVORITES_FILTER = 'builtin:favorites';
 
 export interface UpdateInfo {
   current: string;
@@ -159,6 +186,16 @@ const tauriApi: Api = {
     const r = await open({ multiple: true, title: '열 문서 고르기', filters: [{ name: '마크다운·텍스트', extensions: ['md', 'markdown', 'txt', 'text'] }] });
     return Array.isArray(r) ? r : typeof r === 'string' ? [r] : [];
   },
+  newFolder: (parent, name) => invoke('new_folder', { parent, name }),
+  listFilters: () => invoke('list_filters'),
+  saveFilter: (filter) => invoke('save_filter', { filter }),
+  deleteFilter: (id) => invoke('delete_filter', { id }),
+  runFilter: (id) => invoke('run_filter', { id }),
+  openUrl: async (url) => {
+    const { openUrl } = await import('@tauri-apps/plugin-opener');
+    await openUrl(url);
+  },
+  fileSrc: (path) => convertFileSrc(path),
   appVersion: () => invoke('app_version'),
   checkUpdate: () => invoke('check_update'),
   installUpdate: (assetUrl, shaUrl) => invoke('install_update', { assetUrl, shaUrl }),
@@ -171,6 +208,7 @@ function memoryApi(): Api {
   let n = 0;
   const sheets = new Map<string, Sheet>();
   const goals = new Map<string, Goal | null>();
+  const filters = new Map<string, Filter>();
   const tree: LibraryTree = {
     root: '/lib',
     inbox: '/lib/notes/inbox',
@@ -285,6 +323,21 @@ function memoryApi(): Api {
     importToInbox: async () => row(add(tree.inbox, '')),
     pickFolder: async () => null,
     pickFiles: async () => [],
+    newFolder: async (p, n) => `${p}/${n}`,
+    listFilters: async () => [...filters.values()],
+    saveFilter: async (f) => {
+      const g = { ...f, id: f.id || `f${++n}` };
+      filters.set(g.id, g);
+      return g;
+    },
+    deleteFilter: async (id) => void filters.delete(id),
+    runFilter: async (id) =>
+      [...sheets.values()]
+        .filter((s) => s.group !== tree.trash)
+        .filter((s) => (id === 'builtin:favorites' ? s.favorite : id === 'builtin:recent' ? true : (filters.get(id)?.rules ?? []).some((r) => r.t === 'text' && s.text.includes(r.query))))
+        .map(row),
+    openUrl: async (u) => void window.open(u, '_blank'),
+    fileSrc: (p) => p,
     appVersion: async () => '미리보기',
     checkUpdate: async () => ({ current: '미리보기', latest: null, available: false, notes: '', assetUrl: null, shaUrl: null }),
     installUpdate: async () => {},
