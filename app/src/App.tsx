@@ -8,6 +8,8 @@ import { rowCells, TABLE_TEMPLATE, type Line, type Stats } from './markup';
 import { DialogHost, ask, confirmAsk } from './Dialog';
 import { PublishPanel } from './Publish';
 import { StyleEditor } from './StyleEditor';
+import { Ico, colorOf } from './Icons';
+import { GroupDialog, type GroupDraft } from './GroupDialog';
 import { AttachBox, BacklinksBox, BookmarksBox, CreatedEdit, HistoryChart, NotesBox } from './Extras';
 
 type Panes = 3 | 2 | 1;
@@ -132,6 +134,7 @@ export function App() {
   const [tplMenu, setTplMenu] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [groupDlg, setGroupDlg] = useState<null | { mode: 'new'; parent: string; draft: GroupDraft } | { mode: 'edit'; path: string; draft: GroupDraft }>(null);
   const [notice, setNotice] = useState('');
   const [undo, setUndo] = useState<{ paths: string[]; label: string } | null>(null);
   const undoTimer = useRef(0);
@@ -320,12 +323,26 @@ export function App() {
     }
   };
 
-  const newGroup = async () => {
-    const name = await ask('새 그룹 이름');
-    if (!name?.trim() || !tree) return;
-    await api.newGroup(project ? project.main : tree.notes, name);
-    const t = await reloadTree();
-    if (project) setProject(t.projects.find((p) => p.path === project.path) ?? null);
+  const newGroup = (parent?: string) => {
+    if (!tree) return;
+    setGroupDlg({ mode: 'new', parent: parent ?? (project ? project.main : tree.notes), draft: { name: '새로운 그룹', color: null, icon: 'sheets' } });
+  };
+
+  const editGroup = (n: TreeNode) => setGroupDlg({ mode: 'edit', path: n.path, draft: { name: n.name, color: n.color ?? null, icon: n.icon ?? 'sheets' } });
+
+  const finishGroup = async (g: GroupDraft) => {
+    const d = groupDlg;
+    setGroupDlg(null);
+    if (!d) return;
+    try {
+      if (d.mode === 'new') await api.newGroup(d.parent, g.name, g.icon, g.color);
+      else await api.updateGroup(d.path, g.name, g.icon, g.color);
+      const t = await reloadTree();
+      if (project) setProject(t.projects.find((p) => p.path === project.path) ?? null);
+      if (d.mode === 'edit' && place?.path === d.path) setPlace({ ...place, name: g.name });
+    } catch (e) {
+      say(String(e));
+    }
   };
 
   const newProject = async () => {
@@ -801,18 +818,38 @@ export function App() {
     setPicked([]);
   };
 
+  // 펼침 상태: 마크다운 폴더는 처음에 접힘, 그룹은 처음에 펼침
+  const openKey = (n: TreeNode) => (n.icon === 'folder' && !n.color && ext.some((r) => n.path.startsWith(r.path)) ? n.path : `g:${n.path}`);
+  const isOpen = (n: TreeNode) => {
+    const k = openKey(n);
+    return k.startsWith('g:') ? openDirs[k] !== false : !!openDirs[k];
+  };
+
   const Tree = ({ nodes, depth, kind }: { nodes: TreeNode[]; depth: number; kind: 'group' | 'external' }) => (
     <>
       {nodes.map((n) => (
         <div key={n.path}>
           <div className={`row-wrap${kind === 'external' ? ' ext' : ''}`}>
-            {kind === 'external' && n.children.length > 0 && (
-              <button className="disclose" style={{ left: depth * 14 }} title={openDirs[n.path] ? '접기' : '하위 폴더 펼치기'} onClick={() => setOpenDirs((o) => ({ ...o, [n.path]: !o[n.path] }))}>
-                {openDirs[n.path] ? '⌄' : '›'}
+            {n.children.length > 0 && (
+              <button className="disclose" style={{ left: depth * 14 }} title={isOpen(n) ? '접기' : '하위 펼치기'} onClick={() => setOpenDirs((o) => ({ ...o, [openKey(n)]: !isOpen(n) }))}>
+                {isOpen(n) ? '⌄' : '›'}
               </button>
             )}
-            <button className={`row${place?.path === n.path ? ' sel' : ''}`} style={{ paddingLeft: 10 + depth * 14 + (kind === 'external' ? 8 : 0) }} onClick={() => pick({ kind, path: n.path, name: n.name, ...(kind === 'external' ? { deep: true } : {}) })}>
-              <Ico name={kind === 'external' ? 'folder' : 'doc'} />
+            <button
+              className={`row${place?.path === n.path ? ' sel' : ''}`}
+              style={{ paddingLeft: 10 + depth * 14 + 8 }}
+              title={kind === 'group' ? '오른쪽 클릭: 그룹 편집' : n.path}
+              onClick={() => pick({ kind, path: n.path, name: n.name, ...(kind === 'external' ? { deep: true } : {}) })}
+              onContextMenu={(e) => {
+                if (kind !== 'group') return;
+                e.preventDefault();
+                editGroup(n);
+              }}
+              onDoubleClick={() => kind === 'group' && editGroup(n)}
+            >
+              <span className="gico" style={{ color: kind === 'group' ? colorOf(n.color) : undefined }}>
+                <Ico name={kind === 'external' ? 'folder' : (n.icon ?? 'sheets')} size={20} />
+              </span>
               <span className="nm">{n.name}</span>
             </button>
             {kind === 'external' && (
@@ -828,7 +865,7 @@ export function App() {
               </span>
             )}
           </div>
-          {n.children.length > 0 && (kind !== 'external' || openDirs[n.path]) && <Tree nodes={n.children} depth={depth + 1} kind={kind} />}
+          {n.children.length > 0 && isOpen(n) && <Tree nodes={n.children} depth={depth + 1} kind={kind} />}
         </div>
       ))}
     </>
@@ -856,37 +893,38 @@ export function App() {
       {showLib && tree && (
         <aside className="lib" aria-label="라이브러리">
           <div className="lib-top" data-tauri-drag-region>
-            <span className="grow" data-tauri-drag-region />
             {project && (
-              <button className="tb" title="라이브러리로" onClick={() => (setProject(null), pick({ kind: 'group', path: tree.inbox, name: '문서함' }))}>
-                «
+              <button className="cbtn" title="라이브러리로" onClick={() => (setProject(null), pick({ kind: 'group', path: tree.inbox, name: '문서함' }))}>
+                <Ico name="backlib" />
               </button>
             )}
-            <button className="tb" title="새 그룹" onClick={() => void newGroup()}>
+            <button className="cbtn" title="새 그룹" onClick={() => newGroup()}>
               <Ico name="newgroup" />
             </button>
-            <button className="tb" title="사이드바 숨기기 (⌘2)" onClick={() => setPanes(2)}>
+            <button className="cbtn" title="사이드바 숨기기 (⌘2)" onClick={() => setPanes(2)}>
               <Ico name="sidebar" />
             </button>
+            <span className="grow" data-tauri-drag-region />
           </div>
 
           {project ? (
             <>
               <div className="proj-head">
-                <h1>{project.name}</h1>
-                <button className="proj-goal" title="프로젝트 통계·목표" onClick={() => setProjPop((x) => (x === 'stats' ? null : 'stats'))}>
-                  ◎ {projStats ? `${projStats.chars.toLocaleString()}자 · 원고지 ${projStats.manuscriptPages}매` : '프로젝트 통계'}
-                  {projStats?.goal && <span className="proj-ratio"> · {Math.round(projStats.goal.ratio * 100)}%</span>}
+                <h1 title="⋯ › 이름 바꾸기">{project.name}</h1>
+                <button className="proj-goal" title="프로젝트 목표·통계" onClick={() => setProjPop((x) => (x === 'stats' ? null : 'stats'))}>
+                  <Ico name="target" size={19} />
+                  <span className="pg-text">{projGoalText(projStats)}</span>
+                  <ProgressRing ratio={projStats?.goal?.ratio ?? null} />
                 </button>
                 <div className="proj-tools">
-                  <button title="쓰기 기록" onClick={() => setProjPop((x) => (x === 'history' ? null : 'history'))}>
-                    ↗
+                  <button title="쓰기 기록 그래프" className={projPop === 'history' ? 'on' : ''} onClick={() => setProjPop((x) => (x === 'history' ? null : 'history'))}>
+                    <Ico name="chart" size={21} />
                   </button>
-                  <button title="내보내기 (⇧⌘E)" onClick={() => setExportOpen(true)}>
-                    <Ico name="share" />
+                  <button title="프로젝트 내보내기 (⇧⌘E)" onClick={() => setExportOpen(true)}>
+                    <Ico name="exportdoc" size={21} />
                   </button>
-                  <button title="프로젝트 메뉴" onClick={() => setProjPop((x) => (x === 'menu' ? null : 'menu'))}>
-                    ⋯
+                  <button title="프로젝트 메뉴" className={projPop === 'menu' ? 'on' : ''} onClick={() => setProjPop((x) => (x === 'menu' ? null : 'menu'))}>
+                    <Ico name="more" size={21} />
                   </button>
                 </div>
               </div>
@@ -916,6 +954,8 @@ export function App() {
                   {projPop === 'menu' && (
                     <div className="menu-list">
                       <button onClick={() => void renameProject()}>이름 바꾸기…</button>
+                      <button onClick={() => (setProjPop(null), newGroup(project.main))}>새 그룹…</button>
+                      <button onClick={() => setProjPop('stats')}>목표·통계…</button>
                       <button onClick={() => (setProjPop(null), setExportOpen(true))}>내보내기…</button>
                       <button onClick={() => void archiveProject(project.path, !project.archived)}>{project.archived ? '보관함에서 꺼내기' : '보관함으로 옮기기'}</button>
                     </div>
@@ -1044,11 +1084,11 @@ export function App() {
           )}
 
           <div className="lib-foot">
-            <button title="휴지통" onClick={() => pick({ kind: 'trash', path: tree.trash, name: '휴지통' })}>
-              🗑
+            <button title="휴지통" className={place?.kind === 'trash' ? 'on' : ''} onClick={() => pick({ kind: 'trash', path: tree.trash, name: '휴지통' })}>
+              <Ico name="trash" size={18} />
             </button>
             <button title="설정 (⌘,)" onClick={() => setSettings(true)}>
-              ⚙
+              <Ico name="gear" size={18} />
             </button>
             <span className="grow" />
             {update?.available ? (
@@ -1170,10 +1210,10 @@ export function App() {
             {panes < 2 && <span className="traffic-space" />}
             <span className="tgroup">
               <button title="뒤로 (⌘[)" disabled={!back.current.length} onClick={goBack}>
-                ‹
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12.5 4.5L7 10l5.5 5.5" /></svg>
               </button>
               <button title="앞으로 (⌘])" disabled={!fwd.current.length} onClick={goFwd}>
-                ›
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M7.5 4.5L13 10l-5.5 5.5" /></svg>
               </button>
             </span>
             <button className="tbtn" title="빠르게 열기 (⌘O)" onClick={() => setPalette('open')}>
@@ -1193,7 +1233,7 @@ export function App() {
               <button title="링크 (⌘K)" onClick={() => editor.current?.wrap('[', '](https://)')}>
                 <Ico name="link" />
               </button>
-              <button title="마크업 목록 (⌘9)" onClick={() => setPalette('markup')}>
+              <button title="마크업 목록 (⌘9)" onClick={() => setPalette('markup')} className="pilcrow">
                 ¶
               </button>
             </span>
@@ -1201,8 +1241,8 @@ export function App() {
               <button title="내보내기 (⇧⌘E)" onClick={() => setExportOpen(true)}>
                 <Ico name="share" />
               </button>
-              <button className="tb-in" title="발행 (WordPress·Ghost·Micro.blog)" onClick={() => setPublishOpen(true)}>
-                ⇡
+              <button title="발행 (WordPress·Ghost·Micro.blog)" onClick={() => setPublishOpen(true)}>
+                <Ico name="publish" />
               </button>
             </span>
             <button className={`tbtn${dash ? ' on' : ''}`} title="대시보드 (⌘4)" onClick={() => setDash((d) => !d)}>
@@ -1643,6 +1683,8 @@ export function App() {
         </div>
       )}
 
+      {groupDlg && <GroupDialog title={groupDlg.mode === 'new' ? '새로운 그룹' : '그룹 편집'} value={groupDlg.draft} onCancel={() => setGroupDlg(null)} onDone={(g) => void finishGroup(g)} />}
+
       {styleEdit && (
         <StyleEditor
           value={styleEdit}
@@ -1743,27 +1785,26 @@ function ItemList({ items, onGo, empty }: { items: { at: number; text: string; e
 }
 
 /** 선 아이콘 (직접 그림) */
-function Ico({ name }: { name: string }) {
-  const p: Record<string, ReactNode> = {
-    doc: <path d="M4 1.5h5l3 3V14.5H4z M9 1.5v3h3" />,
-    folder: <path d="M1.5 3.5h4l1.5 1.5h7.5v8.5h-13z" />,
-    inbox: <path d="M2 9.5l2-6h8l2 6v4H2z M2 9.5h3.5l1 1.5h3l1-1.5H14" />,
-    book: <path d="M2.5 2.5h4.5a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 0-1.5-1.5H2.5z M13.5 2.5H9.5A1.5 1.5 0 0 0 8 4v10a1.5 1.5 0 0 1 1.5-1.5h4z" />,
-    newgroup: <path d="M1.5 3.5h4l1.5 1.5h7.5v8.5h-13z M8 7.5v4 M6 9.5h4" />,
-    sidebar: <path d="M1.5 2.5h13v11h-13z M6 2.5v11" />,
-    filter: <path d="M2 3.5h12 M4.5 8h7 M6.5 12.5h3" />,
-    compose: <path d="M13 9v4.5H2.5V3H7 M11.5 1.8l2.7 2.7-5.7 5.7H5.8V7.5z" />,
-    search: <path d="M7 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10z M10.5 10.5L14 14" />,
-    link: <path d="M6.5 9.5l3-3 M5 7L3.5 8.5a2.5 2.5 0 0 0 3.5 3.5L8.5 10.5 M11 9l1.5-1.5a2.5 2.5 0 0 0-3.5-3.5L7.5 5.5" />,
-    share: <path d="M8 10V1.5 M5 4.5l3-3 3 3 M3.5 7.5v7h9v-7" />,
-    panel: <path d="M1.5 2.5h13v11h-13z M10 2.5v11" />,
-    open: <path d="M2 13.5V3.5h4l1.5 1.5H13v2 M2 13.5l2.5-6h11l-2.5 6z" />,
-    cloud: <path d="M4.5 12.5a3 3 0 0 1-.3-6 4 4 0 0 1 7.6-1 3 3 0 0 1 .7 7z" />,
-    star: <path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z" />,
-  };
+/** 프로젝트 목표 줄 글: 목표가 있으면 목표(예: 95,000 단어), 없으면 지금 글자 수 */
+function projGoalText(ps: ProjectStats | null): string {
+  if (!ps) return '프로젝트 통계';
+  const g = ps.goal;
+  if (!g) return `${ps.chars.toLocaleString()}자`;
+  const unit = METRICS.find(([m]) => m === g.goal.metric)?.[1].replace(/\(.*\)/, '') ?? '';
+  const u = unit === '어절' ? '단어' : unit;
+  return `${g.target.toLocaleString()} ${u}`;
+}
+
+/** 진행 동그라미 (목표 대비) — 목표가 없으면 빈 원 */
+function ProgressRing({ ratio }: { ratio: number | null }) {
+  const r = Math.max(0, Math.min(1, ratio ?? 0));
+  const a = r * 2 * Math.PI;
+  const x = 9 + 7 * Math.sin(a);
+  const y = 9 - 7 * Math.cos(a);
   return (
-    <svg className="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {p[name]}
+    <svg className="pring" width="18" height="18" viewBox="0 0 18 18" aria-label={ratio == null ? '목표 없음' : `${Math.round(r * 100)}%`}>
+      <circle cx="9" cy="9" r="7.5" fill="color-mix(in srgb, currentColor 18%, transparent)" />
+      {r >= 1 ? <circle cx="9" cy="9" r="7" fill="var(--accent)" /> : r > 0 && <path d={`M9 9 L9 2 A7 7 0 ${r > 0.5 ? 1 : 0} 1 ${x} ${y} Z`} fill="var(--accent)" />}
     </svg>
   );
 }

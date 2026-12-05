@@ -166,6 +166,7 @@ impl AppState {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| s(dir)),
                 icon: Some("folder".into()),
+                color: None,
                 children,
             };
             (node, has_text)
