@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { WritingTools, ProofPanel, AiKeySettings } from "./Writing";
 import { beginDrag, dragJustEnded, type DropResult } from "./drag";
 import {
   api,
@@ -173,8 +174,17 @@ export function App() {
   const [panes, setPanes] = useState<Panes>(SOLO ? 1 : 3);
   const [dash, setDash] = useState(false);
   const [dashTab, setDashTab] = useState<
-    "overview" | "progress" | "outline" | "media" | "notes"
+    "overview" | "progress" | "outline" | "media" | "notes" | "proof"
   >("overview");
+  /** 쓰기 도구 창 · 연결 열쇠가 있는지 (모르면 null) */
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiKey, setAiKey] = useState<boolean | null>(null);
+  useEffect(() => {
+    void api
+      .aiHasKey()
+      .then(setAiKey)
+      .catch(() => setAiKey(false));
+  }, []);
   const [dashMenu, setDashMenu] = useState(false);
   const [hideUI, setHideUI] = useState(false);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -2422,9 +2432,14 @@ export function App() {
               <Ico name="search" />
             </button>
             <span className="grow" data-tauri-drag-region />
-            <Todo name="쓰기 도구(AI)" onTodo={todo}>
-              <span className="tbtn">✦</span>
-            </Todo>
+            <button
+              className={`tbtn ai-btn${aiOpen ? " on" : ""}`}
+              title="쓰기 도구 — 다듬기·요약·이어 쓰기 (Claude)"
+              onClick={() => setAiOpen((o) => !o)}
+              disabled={!current || glueDocs.length > 1}
+            >
+              ✦
+            </button>
             <span className="tgroup">
               <button
                 title="굵게 (⌘B)"
@@ -2476,6 +2491,15 @@ export function App() {
               </button>
             )}
           </div>
+        )}
+        {aiOpen && current && glueDocs.length < 2 && (
+          <WritingTools
+            editor={editor}
+            hasKey={aiKey}
+            onSettings={() => (setAiOpen(false), setSettings(true))}
+            onClose={() => setAiOpen(false)}
+            say={say}
+          />
         )}
         {glueDocs.length > 1 ? (
           <div className="glue" aria-label="붙여 보기">
@@ -2650,6 +2674,7 @@ export function App() {
                 ["outline", "listicon", "아웃라인·링크·각주·책갈피·표"],
                 ["media", "images", "미디어·첨부파일"],
                 ["notes", "comment", "주석·코멘트·노트"],
+                ["proof", "spell", "교정 (맞춤법·띄어쓰기)"],
               ] as const
             ).map(([id, ic, label]) => (
               <button
@@ -2671,6 +2696,14 @@ export function App() {
             </button>
           </div>
           <div className="dash-body">
+            {dashTab === "proof" && (
+              <ProofPanel
+                editor={editor}
+                docText={docText}
+                hasKey={aiKey}
+                say={say}
+              />
+            )}
             {(dashTab === "overview" || dashTab === "progress") &&
               prefs.dashParts.progress && (
                 <DashSection
@@ -3254,6 +3287,8 @@ export function App() {
               />{" "}
               현재 줄 표시
             </label>
+            <h3>쓰기 도구 (Claude)</h3>
+            <AiKeySettings hasKey={aiKey} onChange={setAiKey} say={say} />
             <h3>백업</h3>
             <div className="update-row">
               <span>원고는 1시간마다 자동 백업 (시간·일·주·월)</span>

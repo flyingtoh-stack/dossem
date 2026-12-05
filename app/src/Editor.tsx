@@ -23,6 +23,16 @@ export interface EditorHandle {
   /** 표: 줄·열 넣기·지우기 */
   tableOp(op: 'rowBelow' | 'colRight' | 'delRow' | 'delCol'): boolean;
   text(): string;
+  /** 고른 글 (없으면 빈 글, 자리는 커서) */
+  selection(): { from: number; to: number; text: string };
+  /** 커서가 있는 문단(줄) */
+  paragraph(): { from: number; to: number; text: string };
+  /** 커서 앞 글 (최대 n자) */
+  before(n: number): string;
+  replaceRange(from: number, to: number, text: string): void;
+  /** 글에서 처음 나오는 것을 바꾸기 / 고르기 */
+  replaceFirst(find: string, to: string): boolean;
+  selectFirst(find: string): boolean;
 }
 
 interface Props {
@@ -335,6 +345,50 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
       return v ? v.state.doc.lineAt(v.state.selection.main.head).text : '';
     },
     text: () => view.current?.state.doc.toString() ?? '',
+    selection() {
+      const v = view.current;
+      if (!v) return { from: 0, to: 0, text: '' };
+      const r = v.state.selection.main;
+      return { from: r.from, to: r.to, text: v.state.sliceDoc(r.from, r.to) };
+    },
+    paragraph() {
+      const v = view.current;
+      if (!v) return { from: 0, to: 0, text: '' };
+      const l = v.state.doc.lineAt(v.state.selection.main.head);
+      return { from: l.from, to: l.to, text: l.text };
+    },
+    before(n) {
+      const v = view.current;
+      if (!v) return '';
+      const h = v.state.selection.main.head;
+      return v.state.sliceDoc(Math.max(0, h - n), h);
+    },
+    replaceRange(from, to, t) {
+      const v = view.current;
+      if (!v) return;
+      const len = v.state.doc.length;
+      const a = Math.min(from, len);
+      const b = Math.min(Math.max(to, a), len);
+      v.dispatch({ changes: { from: a, to: b, insert: t }, selection: { anchor: a, head: a + t.length }, scrollIntoView: true });
+      v.focus();
+    },
+    replaceFirst(find, to) {
+      const v = view.current;
+      if (!v || !find) return false;
+      const i = v.state.doc.toString().indexOf(find);
+      if (i < 0) return false;
+      v.dispatch({ changes: { from: i, to: i + find.length, insert: to }, selection: { anchor: i, head: i + to.length }, scrollIntoView: true });
+      return true;
+    },
+    selectFirst(find) {
+      const v = view.current;
+      if (!v || !find) return false;
+      const i = v.state.doc.toString().indexOf(find);
+      if (i < 0) return false;
+      v.dispatch({ selection: { anchor: i, head: i + find.length }, scrollIntoView: true });
+      v.focus();
+      return true;
+    },
     tableOp(op) {
       const v = view.current;
       if (!v) return false;

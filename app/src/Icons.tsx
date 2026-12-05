@@ -40,6 +40,7 @@ const P: Record<string, ReactNode> = {
       <circle cx="10" cy="10" r="1.3" fill="currentColor" stroke="none" />
     </>
   ),
+  spell: <path d="M2.5 15.5L6.3 5h.4l3.8 10.5 M3.9 12h5.2 M11.5 12.3l2.3 2.4 4.2-5" />,
   trash: <path d="M3.5 5.5h13 M8 5.5V3.5h4v2 M5 5.5l.8 11a1 1 0 0 0 1 .9h6.4a1 1 0 0 0 1-.9l.8-11 M8.3 8.5v6 M11.7 8.5v6" />,
   gear: (
     <>
