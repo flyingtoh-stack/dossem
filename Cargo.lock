@@ -119,7 +119,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "geulbang-export"
+version = "0.1.0"
+dependencies = [
+ "geulbang-markup",
+]
+
+[[package]]
 name = "geulbang-markup"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "geulbang-search"
 version = "0.1.0"
 dependencies = [
  "serde",

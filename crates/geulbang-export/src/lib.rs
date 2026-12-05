@@ -1,0 +1,433 @@
+//! 내보내기 (EX-01 일부): Markdown · HTML(조각/전체) · 일반 텍스트.
+//!
+//! 공통 규칙 — 코멘트(`++`, `%%`)·지울 표시(`||`)는 빼고, 주석은 글만 남기고, 원시 소스는 그대로 넣는다.
+//! 여러 시트는 순서대로 이어 붙인다(추가자료 빼기는 부르는 쪽에서).
+
+use geulbang_markup::{parse_blocks, parse_inline, BlockKind, InlineKind};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Markdown,
+    Html,
+    /// `<html>`·`<head>`·스타일까지 넣은 문서
+    HtmlDocument,
+    Text,
+}
+
+pub struct Options<'a> {
+    pub title: &'a str,
+    /// 전체 HTML 문서에 넣을 CSS (없으면 기본)
+    pub css: Option<&'a str>,
+}
+
+pub fn export(sheets: &[&str], format: Format, opt: &Options) -> String {
+    let joined = sheets.join("\n\n");
+    match format {
+        Format::Markdown => to_markdown(&joined),
+        Format::Text => to_text(&joined),
+        Format::Html => to_html(&joined),
+        Format::HtmlDocument => format!(
+            "<!doctype html>\n<html lang=\"ko\">\n<head>\n<meta charset=\"utf-8\">\n<title>{}</title>\n<style>{}</style>\n</head>\n<body>\n{}</body>\n</html>\n",
+            esc(opt.title),
+            opt.css.unwrap_or(DEFAULT_CSS),
+            to_html(&joined)
+        ),
+    }
+}
+
+const DEFAULT_CSS: &str = "body{max-width:40em;margin:3em auto;padding:0 1em;font:17px/1.8 'Noto Serif KR',serif;color:#222}h1,h2,h3{line-height:1.3}blockquote{margin-left:0;padding-left:1em;border-left:3px solid #ccc;color:#555}mark{background:#fff3a0}img{max-width:100%}figure{margin:1.5em 0}figcaption{font-size:.9em;color:#666;text-align:center}hr{border:0;border-top:1px solid #ccc;margin:2em 0}pre{background:#f5f5f5;padding:1em;overflow:auto}.footnotes{font-size:.9em;border-top:1px solid #ddd;margin-top:3em}";
+
+/// 이미지 덧붙임 `경로 "캡션"` 나누기
+fn split_image(extra: &str) -> (&str, Option<&str>) {
+    let extra = extra.trim();
+    if let Some(q) = extra.find(" \"") {
+        if extra.ends_with('"') {
+            return (&extra[..q], Some(&extra[q + 2..extra.len() - 1]));
+        }
+    }
+    (extra, None)
+}
+
+// ---------- 일반 텍스트·Markdown ----------
+
+/// 한 줄의 글자 마크업을 바꾼다. `md`=true면 Markdown 표준 기호로, false면 글만.
+fn inline_plain(line: &str, md: bool, notes: &mut Vec<String>) -> String {
+    let mut out = String::new();
+    let mut pos = 0;
+    for m in parse_inline(line) {
+        out.push_str(&line[pos..m.start]);
+        let text = &line[m.text_start..m.text_end];
+        let extra = m.extra.map(|(a, b)| &line[a..b]);
+        match m.kind {
+            InlineKind::Delete | InlineKind::Comment => {}
+            InlineKind::Raw => out.push_str(text),
+            InlineKind::Strong if md => {
+                out.push_str(&format!("**{}**", inline_plain(text, md, notes)))
+            }
+            InlineKind::Emphasis if md => {
+                out.push_str(&format!("_{}_", inline_plain(text, md, notes)))
+            }
+            InlineKind::Mark if md => {
+                out.push_str(&format!("=={}==", inline_plain(text, md, notes)))
+            }
+            InlineKind::Code if md => out.push_str(&format!("`{text}`")),
+            InlineKind::Math if md => out.push_str(&format!("${text}$")),
+            InlineKind::Link if md => out.push_str(&format!(
+                "[{}]({})",
+                inline_plain(text, md, notes),
+                extra.unwrap_or("")
+            )),
+            InlineKind::Image if md => out.push_str(&format!("![{text}]({})", extra.unwrap_or(""))),
+            InlineKind::Footnote => {
+                notes.push(inline_plain(text, md, &mut Vec::new()));
+                if md {
+                    out.push_str(&format!("[^{}]", notes.len()));
+                }
+            }
+            InlineKind::Strong
+            | InlineKind::Emphasis
+            | InlineKind::Mark
+            | InlineKind::Annotation
+            | InlineKind::Link => out.push_str(&inline_plain(text, md, notes)),
+            InlineKind::Code | InlineKind::Math | InlineKind::Image => out.push_str(text),
+        }
+        pos = m.end;
+    }
+    out.push_str(&line[pos..]);
+    out
+}
+
+fn to_markdown(src: &str) -> String {
+    let mut out = Vec::new();
+    let mut notes = Vec::new();
+    for b in parse_blocks(src) {
+        let line = &src[b.start..b.end];
+        let body = &src[b.content_start..b.end];
+        match b.kind {
+            BlockKind::CommentBlock => continue,
+            BlockKind::RawBlock => out.push(body.to_string()),
+            BlockKind::Code
+            | BlockKind::CodeFence { .. }
+            | BlockKind::CodeFenceEnd
+            | BlockKind::Divider
+            | BlockKind::Empty => out.push(line.to_string()),
+            BlockKind::Toc => out.push("[[_TOC_]]".to_string()),
+            _ => {
+                let prefix = &src[b.start..b.content_start];
+                out.push(format!("{prefix}{}", inline_plain(body, true, &mut notes)));
+            }
+        }
+    }
+    let mut s = squeeze_blank(&out.join("\n"));
+    if !notes.is_empty() {
+        s.push_str("\n\n");
+        for (i, n) in notes.iter().enumerate() {
+            s.push_str(&format!("[^{}]: {n}\n", i + 1));
+        }
+    }
+    s
+}
+
+fn to_text(src: &str) -> String {
+    let mut out = Vec::new();
+    let mut notes = Vec::new();
+    for b in parse_blocks(src) {
+        let body = &src[b.content_start..b.end];
+        match b.kind {
+            BlockKind::CommentBlock
+            | BlockKind::CodeFence { .. }
+            | BlockKind::CodeFenceEnd
+            | BlockKind::Toc => continue,
+            BlockKind::Divider => out.push("* * *".to_string()),
+            BlockKind::Code | BlockKind::RawBlock => out.push(body.to_string()),
+            BlockKind::ListItem {
+                ordered: false,
+                indent,
+            } => out.push(format!(
+                "{}• {}",
+                " ".repeat(indent as usize),
+                inline_plain(body, false, &mut notes)
+            )),
+            BlockKind::ListItem { ordered: true, .. } => out.push(format!(
+                "{}{}",
+                &src[b.start..b.content_start],
+                inline_plain(body, false, &mut notes)
+            )),
+            _ => out.push(inline_plain(body, false, &mut notes)),
+        }
+    }
+    let mut s = squeeze_blank(&out.join("\n"));
+    if !notes.is_empty() {
+        s.push_str("\n\n");
+        for (i, n) in notes.iter().enumerate() {
+            s.push_str(&format!("{}) {n}\n", i + 1));
+        }
+    }
+    s
+}
+
+fn squeeze_blank(s: &str) -> String {
+    let mut out = String::new();
+    let mut blank = 0;
+    for l in s.trim().lines() {
+        if l.trim().is_empty() {
+            blank += 1;
+            if blank > 1 {
+                continue;
+            }
+        } else {
+            blank = 0;
+        }
+        out.push_str(l);
+        out.push('\n');
+    }
+    out.trim_end().to_string() + "\n"
+}
+
+// ---------- HTML ----------
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn inline_html(line: &str, notes: &mut Vec<String>) -> String {
+    let mut out = String::new();
+    let mut pos = 0;
+    for m in parse_inline(line) {
+        out.push_str(&esc(&line[pos..m.start]));
+        let text = &line[m.text_start..m.text_end];
+        let extra = m.extra.map(|(a, b)| &line[a..b]);
+        match m.kind {
+            InlineKind::Delete | InlineKind::Comment => {}
+            InlineKind::Raw => out.push_str(text),
+            InlineKind::Strong => {
+                out.push_str(&format!("<strong>{}</strong>", inline_html(text, notes)))
+            }
+            InlineKind::Emphasis => out.push_str(&format!("<em>{}</em>", inline_html(text, notes))),
+            InlineKind::Mark => out.push_str(&format!("<mark>{}</mark>", inline_html(text, notes))),
+            InlineKind::Annotation => out.push_str(&inline_html(text, notes)),
+            InlineKind::Code => out.push_str(&format!("<code>{}</code>", esc(text))),
+            InlineKind::Math => {
+                out.push_str(&format!("<span class=\"math\">\\({}\\)</span>", esc(text)))
+            }
+            InlineKind::Link => out.push_str(&format!(
+                "<a href=\"{}\">{}</a>",
+                esc(extra.unwrap_or("")),
+                inline_html(text, notes)
+            )),
+            InlineKind::Image => {
+                let (src, cap) = split_image(extra.unwrap_or(""));
+                let img = format!("<img src=\"{}\" alt=\"{}\">", esc(src), esc(text));
+                match cap {
+                    Some(c) => out.push_str(&format!(
+                        "<figure>{img}<figcaption>{}</figcaption></figure>",
+                        esc(c)
+                    )),
+                    None => out.push_str(&img),
+                }
+            }
+            InlineKind::Footnote => {
+                notes.push(inline_html(text, &mut Vec::new()));
+                let n = notes.len();
+                out.push_str(&format!(
+                    "<sup id=\"fnref{n}\"><a href=\"#fn{n}\">{n}</a></sup>"
+                ));
+            }
+        }
+        pos = m.end;
+    }
+    out.push_str(&esc(&line[pos..]));
+    out
+}
+
+fn to_html(src: &str) -> String {
+    let mut out = String::new();
+    let mut notes = Vec::new();
+    // 목록 중첩: (번호 목록인가, 들여쓰기) 쌓기
+    let mut lists: Vec<(bool, u16)> = Vec::new();
+    let mut in_code = false;
+    let mut quote = false;
+    let blocks = parse_blocks(src);
+    let headings: Vec<(u8, String)> = blocks
+        .iter()
+        .filter_map(|b| match b.kind {
+            BlockKind::Heading { level } => Some((
+                level,
+                inline_html(&src[b.content_start..b.end], &mut Vec::new()),
+            )),
+            _ => None,
+        })
+        .collect();
+    let close_lists = |out: &mut String, lists: &mut Vec<(bool, u16)>, keep: usize| {
+        while lists.len() > keep {
+            let (o, _) = lists.pop().unwrap();
+            out.push_str(if o { "</li></ol>\n" } else { "</li></ul>\n" });
+        }
+    };
+    for b in &blocks {
+        let body = &src[b.content_start..b.end];
+        if !matches!(b.kind, BlockKind::ListItem { .. }) {
+            close_lists(&mut out, &mut lists, 0);
+        }
+        if quote && !matches!(b.kind, BlockKind::Quote) {
+            out.push_str("</blockquote>\n");
+            quote = false;
+        }
+        match &b.kind {
+            BlockKind::Empty | BlockKind::CommentBlock => {}
+            BlockKind::Paragraph => {
+                out.push_str(&format!("<p>{}</p>\n", inline_html(body, &mut notes)))
+            }
+            BlockKind::Heading { level } => {
+                let id = headings
+                    .iter()
+                    .position(|(_, h)| *h == inline_html(body, &mut Vec::new()))
+                    .unwrap_or(0);
+                out.push_str(&format!(
+                    "<h{level} id=\"h{id}\">{}</h{level}>\n",
+                    inline_html(body, &mut notes)
+                ))
+            }
+            BlockKind::Quote => {
+                if !quote {
+                    out.push_str("<blockquote>\n");
+                    quote = true;
+                }
+                out.push_str(&format!("<p>{}</p>\n", inline_html(body, &mut notes)));
+            }
+            BlockKind::ListItem { ordered, indent } => {
+                while lists.last().is_some_and(|&(_, i)| i > *indent) {
+                    let keep = lists.len() - 1;
+                    close_lists(&mut out, &mut lists, keep);
+                }
+                match lists.last() {
+                    Some(&(o, i)) if i == *indent && o == *ordered => out.push_str("</li>\n<li>"),
+                    Some(&(_, i)) if i == *indent => {
+                        let keep = lists.len() - 1;
+                        close_lists(&mut out, &mut lists, keep);
+                        out.push_str(if *ordered { "<ol>\n<li>" } else { "<ul>\n<li>" });
+                        lists.push((*ordered, *indent));
+                    }
+                    _ => {
+                        out.push_str(if *ordered { "<ol>\n<li>" } else { "<ul>\n<li>" });
+                        lists.push((*ordered, *indent));
+                    }
+                }
+                out.push_str(&inline_html(body, &mut notes));
+            }
+            BlockKind::Divider => out.push_str("<hr>\n"),
+            BlockKind::CodeFence { lang } => {
+                in_code = true;
+                if lang.is_empty() {
+                    out.push_str("<pre><code>");
+                } else {
+                    out.push_str(&format!("<pre><code class=\"language-{}\">", esc(lang)));
+                }
+            }
+            BlockKind::Code => {
+                out.push_str(&esc(&src[b.start..b.end]));
+                out.push('\n');
+            }
+            BlockKind::CodeFenceEnd => {
+                in_code = false;
+                out.push_str("</code></pre>\n");
+            }
+            BlockKind::RawBlock => {
+                out.push_str(body);
+                out.push('\n');
+            }
+            BlockKind::Toc => {
+                out.push_str("<nav class=\"toc\"><ul>\n");
+                for (i, (level, h)) in headings.iter().enumerate() {
+                    out.push_str(&format!(
+                        "<li class=\"toc-{level}\"><a href=\"#h{i}\">{h}</a></li>\n"
+                    ));
+                }
+                out.push_str("</ul></nav>\n");
+            }
+        }
+    }
+    close_lists(&mut out, &mut lists, 0);
+    if quote {
+        out.push_str("</blockquote>\n");
+    }
+    if in_code {
+        out.push_str("</code></pre>\n");
+    }
+    if !notes.is_empty() {
+        out.push_str("<section class=\"footnotes\"><ol>\n");
+        for (i, n) in notes.iter().enumerate() {
+            let k = i + 1;
+            out.push_str(&format!(
+                "<li id=\"fn{k}\">{n} <a href=\"#fnref{k}\">↩</a></li>\n"
+            ));
+        }
+        out.push_str("</ol></section>\n");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SRC: &str = "# 1장 <바다>\n\n파도가 **친다** ::표시:: ||지울 글|| ++메모++ {파도}{>>다시<<}^[출처 A]\n%% 코멘트 블록\n- 하나\n  - 안쪽\n- 둘\n1. 첫째\n\n> 인용\n----\n[링크](https://a.b) ![그림](a.png \"캡션\")";
+
+    fn opt() -> Options<'static> {
+        Options {
+            title: "제목",
+            css: None,
+        }
+    }
+
+    #[test]
+    fn html_structure() {
+        let h = export(&[SRC], Format::Html, &opt());
+        assert!(h.contains("<h1 id=\"h0\">1장 &lt;바다&gt;</h1>"));
+        assert!(h.contains("<strong>친다</strong>") && h.contains("<mark>표시</mark>"));
+        assert!(
+            !h.contains("지울 글")
+                && !h.contains("메모")
+                && !h.contains("코멘트 블록")
+                && !h.contains("다시")
+        );
+        assert!(h.contains("파도<sup id=\"fnref1\">"));
+        assert!(h.contains("<ul>\n<li>하나<ul>\n<li>안쪽</li></ul>\n</li>\n<li>둘</li></ul>\n<ol>\n<li>첫째</li></ol>"), "{h}");
+        assert!(h.contains("<blockquote>\n<p>인용</p>\n</blockquote>") && h.contains("<hr>"));
+        assert!(h.contains("<a href=\"https://a.b\">링크</a>"));
+        assert!(h.contains(
+            "<figure><img src=\"a.png\" alt=\"그림\"><figcaption>캡션</figcaption></figure>"
+        ));
+        assert!(h.contains("<li id=\"fn1\">출처 A"));
+        let doc = export(&[SRC], Format::HtmlDocument, &opt());
+        assert!(doc.starts_with("<!doctype html>") && doc.contains("<title>제목</title>"));
+    }
+
+    #[test]
+    fn markdown_and_text() {
+        let m = export(&[SRC], Format::Markdown, &opt());
+        assert!(m.contains("파도가 **친다** ==표시==") && m.contains("파도[^1]"));
+        assert!(!m.contains("지울 글") && !m.contains("%%"));
+        assert!(m.trim_end().ends_with("[^1]: 출처 A"));
+        let t = export(&[SRC], Format::Text, &opt());
+        assert!(t.contains("파도가 친다 표시") && t.contains("• 하나") && t.contains("  • 안쪽"));
+        assert!(t.contains("* * *") && !t.contains("**"));
+    }
+
+    #[test]
+    fn toc_and_code_and_multi_sheets() {
+        let h = export(
+            &["(toc)\n# 가\n## 나", "```rust\nlet a = 1 < 2;\n```"],
+            Format::Html,
+            &opt(),
+        );
+        assert!(
+            h.contains("<li class=\"toc-1\"><a href=\"#h0\">가</a></li>")
+                && h.contains("<li class=\"toc-2\"><a href=\"#h1\">나</a></li>")
+        );
+        assert!(h.contains("<pre><code class=\"language-rust\">let a = 1 &lt; 2;\n</code></pre>"));
+    }
+}

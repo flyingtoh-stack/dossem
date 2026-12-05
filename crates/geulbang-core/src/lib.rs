@@ -1,6 +1,8 @@
 //! 글방 v2 데이터 모델. 파일(info.json · group.json)에 그대로 저장되는 모양이다.
 
 pub mod filter;
+pub mod goals;
+pub mod keywords;
 pub mod order;
 pub mod quick_open;
 
