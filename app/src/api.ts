@@ -101,6 +101,19 @@ export interface DayCount {
   count: number;
 }
 export const SHEET_LINK = 'geulbang://sheet/';
+export interface ExportStyle {
+  id: string;
+  name: string;
+  font: 'serif' | 'sans' | 'mono';
+  size: number;
+  lineHeight: number;
+  paraGap: number;
+  indent: number;
+  justify: boolean;
+  centerHeadings: boolean;
+  margin: number;
+  builtin: boolean;
+}
 export type PublishKind = 'wordPress' | 'ghost' | 'microBlog';
 export interface PublishAccount {
   id: string;
@@ -133,11 +146,15 @@ export interface Api {
   setFlags(path: string, f: { material?: boolean; favorite?: boolean; keywords?: string[] }): Promise<SheetRow>;
   quickOpen(query: string): Promise<Found[]>;
   search(query: string): Promise<Found[]>;
-  exportSheets(paths: string[], format: 'md' | 'txt' | 'html' | 'fragment', title: string): Promise<string>;
+  exportSheets(paths: string[], format: 'md' | 'txt' | 'html' | 'fragment', title: string, style?: string): Promise<string>;
   /** DOCX·ePub: 저장할 곳을 묻고 파일로 (취소하면 false) */
-  exportFile(paths: string[], format: 'docx' | 'epub', title: string): Promise<boolean>;
+  exportFile(paths: string[], format: 'docx' | 'epub', title: string, style?: string): Promise<boolean>;
+  exportStyles(): Promise<ExportStyle[]>;
+  saveExportStyle(style: ExportStyle): Promise<ExportStyle>;
+  deleteExportStyle(id: string): Promise<void>;
+  styleCss(style: ExportStyle, scope: string): Promise<string>;
   /** HTML을 인쇄 창으로 (Mac: ‘PDF로 저장’) */
-  printHtml(html: string): Promise<void>;
+  printHtml(html: string, style?: string): Promise<void>;
   saveFileAs(content: string, defaultName: string, ext: string): Promise<boolean>;
   setGoal(path: string, goal: Goal | null): Promise<SheetRow>;
   goalView(path: string): Promise<GoalView | null>;
@@ -229,6 +246,17 @@ export interface UpdateInfo {
 
 export const isTextFile = (p: string) => /\.(md|markdown|txt|text)$/i.test(p);
 
+/** 고른 내보내기 스타일을 인쇄 칸에 */
+function setPrintStyle(css: string) {
+  let el = document.getElementById('print-style') as HTMLStyleElement | null;
+  if (!el) {
+    el = document.createElement('style');
+    el.id = 'print-style';
+    document.head.appendChild(el);
+  }
+  el.textContent = css;
+}
+
 /** 인쇄용 칸 채우기 (화면에는 안 보이고 인쇄할 때만 나옴) */
 function fillPrintRoot(html: string, src: (abs: string) => string) {
   let el = document.getElementById('print-root');
@@ -262,7 +290,11 @@ const tauriApi: Api = {
   setFlags: (path, f) => invoke('set_flags', { path, material: f.material ?? null, favorite: f.favorite ?? null, keywords: f.keywords ?? null }),
   quickOpen: (query) => invoke('quick_open', { query }),
   search: (query) => invoke('search', { query }),
-  exportSheets: (paths, format, title) => invoke('export_sheets', { paths, format, title }),
+  exportSheets: (paths, format, title, style) => invoke('export_sheets', { paths, format, title, style }),
+  exportStyles: () => invoke('export_styles'),
+  saveExportStyle: (style) => invoke('save_export_style', { style }),
+  deleteExportStyle: (id) => invoke('delete_export_style', { id }),
+  styleCss: (style, scope) => invoke('style_css', { style, scope }),
   saveFileAs: async (content, defaultName, ext) => {
     const { save } = await import('@tauri-apps/plugin-dialog');
     const path = await save({ defaultPath: defaultName, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
@@ -270,14 +302,15 @@ const tauriApi: Api = {
     await invoke('write_file', { path, content });
     return true;
   },
-  exportFile: async (paths, format, title) => {
+  exportFile: async (paths, format, title, style) => {
     const { save } = await import('@tauri-apps/plugin-dialog');
     const dest = await save({ defaultPath: `${title}.${format}`, filters: [{ name: format === 'docx' ? 'Word 문서' : 'ePub 전자책', extensions: [format] }] });
     if (!dest) return false;
-    await invoke('export_file', { paths, format, title, dest });
+    await invoke('export_file', { paths, format, title, dest, style });
     return true;
   },
-  printHtml: async (html) => {
+  printHtml: async (html, style) => {
+    setPrintStyle(await invoke<string>('print_css', { style: style ?? '' }));
     fillPrintRoot(html, (p) => convertFileSrc(p));
     // 그림이 다 읽힌 뒤 인쇄
     await Promise.all([...document.querySelectorAll<HTMLImageElement>('#print-root img')].map((i) => (i.complete ? null : new Promise((r) => ((i.onload = r), (i.onerror = r))))));
@@ -362,6 +395,11 @@ function memoryApi(): Api {
   const filters = new Map<string, Filter>();
   const extras = new Map<string, Extras>();
   const pubAccounts: PublishAccount[] = [];
+  const memStyles: ExportStyle[] = [];
+  const MEMO_STYLES: ExportStyle[] = [
+    { id: 'builtin:serif', name: '기본 명조', font: 'serif', size: 11, lineHeight: 1.85, paraGap: 0.7, indent: 0, justify: false, centerHeadings: false, margin: 25, builtin: true },
+    { id: 'builtin:book', name: '책', font: 'serif', size: 10.5, lineHeight: 1.8, paraGap: 0, indent: 1, justify: true, centerHeadings: true, margin: 22, builtin: true },
+  ];
   const ex = (p: string) => {
     if (!extras.has(p)) extras.set(p, { notes: [], bookmarks: [], attachments: [] });
     return extras.get(p)!;
@@ -449,6 +487,17 @@ function memoryApi(): Api {
     search: async (q) => [...sheets.values()].filter((s) => s.group !== tree.trash && q && s.text.includes(q)).map(row).map((r) => ({ path: r.path, title: r.title, snippet: r.preview, score: 1 })),
     exportSheets: async (paths) => paths.map((p) => get(p).text).join('\n\n'),
     exportFile: async () => false,
+    exportStyles: async () => [...MEMO_STYLES, ...memStyles],
+    saveExportStyle: async (s) => {
+      const t = { ...s, id: s.builtin || !s.id ? `st${++n}` : s.id, builtin: false };
+      memStyles.splice(0, memStyles.length, ...memStyles.filter((x) => x.id !== t.id), t);
+      return t;
+    },
+    deleteExportStyle: async (id) => {
+      memStyles.splice(0, memStyles.length, ...memStyles.filter((x) => x.id !== id));
+    },
+    styleCss: async (s, scope) =>
+      `${scope}{font-family:${s.font === 'sans' ? 'sans-serif' : s.font === 'mono' ? 'monospace' : 'serif'};font-size:${s.size}pt;line-height:${s.lineHeight};text-align:${s.justify ? 'justify' : 'left'}}${scope} p{margin:0 0 ${s.paraGap}em;text-indent:${s.indent}em}${scope} h1,${scope} h2{text-align:${s.centerHeadings ? 'center' : 'left'}}`,
     printHtml: async (html) => {
       fillPrintRoot(html, (p) => p);
       window.print();

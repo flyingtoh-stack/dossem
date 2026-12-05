@@ -4,6 +4,8 @@
 
 | 버전 | 날짜 | 기록 | 내려받기 |
 |---|---|---|---|
+| 0.8.0 | 2026-12-05 | [v0.8.0.md](v0.8.0.md) | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.8.0) |
+| 0.7.0 | 2026-12-05 | [v0.7.0.md](v0.7.0.md) | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.7.0) |
 | 0.6.0 | 2026-12-05 | [v0.6.0.md](v0.6.0.md) | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.6.0) |
 | 0.5.0 | 2026-12-05 | PDF·Word·ePub 내보내기, 템플릿, 프로젝트 메뉴 | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.5.0) |
 | 0.4.0 | 2026-12-05 | 노트·책갈피·첨부·그림 붙여 넣기·글끼리 링크·쓰기 기록·프로젝트 통계 | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.4.0) |

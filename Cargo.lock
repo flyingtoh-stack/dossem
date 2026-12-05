@@ -1384,6 +1384,8 @@ version = "0.1.0"
 dependencies = [
  "geulbang-markup",
  "imagesize",
+ "serde",
+ "serde_json",
  "zip",
 ]
 

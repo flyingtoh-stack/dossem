@@ -5,6 +5,7 @@ pub mod extras;
 pub mod filters;
 pub mod ops;
 pub mod publish;
+pub mod styles;
 pub mod updater;
 
 use ops::{AppState, Found, LibraryTree, SheetDoc, SheetRow, TreeNode, R};
@@ -90,8 +91,9 @@ fn export_sheets(
     paths: Vec<String>,
     format: String,
     title: String,
+    style: Option<String>,
 ) -> R<String> {
-    st.export(&paths, &format, &title)
+    st.export(&paths, &format, &title, style.as_deref().unwrap_or(""))
 }
 #[tauri::command]
 fn write_file(path: String, content: String) -> R<()> {
@@ -265,8 +267,39 @@ fn export_file(
     format: String,
     title: String,
     dest: String,
+    style: Option<String>,
 ) -> R<()> {
-    st.export_file(&paths, &format, &title, &dest)
+    st.export_file(
+        &paths,
+        &format,
+        &title,
+        &dest,
+        style.as_deref().unwrap_or(""),
+    )
+}
+#[tauri::command]
+fn export_styles(st: State<AppState>) -> Vec<geulbang_export::ExportStyle> {
+    st.export_styles()
+}
+#[tauri::command]
+fn save_export_style(
+    st: State<AppState>,
+    style: geulbang_export::ExportStyle,
+) -> R<geulbang_export::ExportStyle> {
+    st.save_export_style(style)
+}
+#[tauri::command]
+fn delete_export_style(st: State<AppState>, id: String) -> R<()> {
+    st.delete_export_style(&id)
+}
+/// 미리보기용: 고치는 중인 스타일 → CSS (`scope` 안에만)
+#[tauri::command]
+fn style_css(style: geulbang_export::ExportStyle, scope: String) -> String {
+    geulbang_export::style::css(&style, &scope)
+}
+#[tauri::command]
+fn print_css(st: State<AppState>, style: String) -> String {
+    st.print_css(&style)
 }
 #[tauri::command]
 fn print_page(window: tauri::WebviewWindow) -> R<()> {
@@ -469,7 +502,12 @@ pub fn run() {
             save_account,
             delete_account,
             verify_account,
-            publish_sheets
+            publish_sheets,
+            export_styles,
+            save_export_style,
+            delete_export_style,
+            print_css,
+            style_css
         ])
         .build(tauri::generate_context!())
         .expect("글방 v2를 시작하지 못했습니다");

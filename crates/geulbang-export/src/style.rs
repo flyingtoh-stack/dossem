@@ -1,0 +1,246 @@
+//! 내보내기 스타일 — 글꼴·크기·줄 간격·들여쓰기·맞춤·여백. 같은 스타일이 PDF·HTML·ePub(CSS)과 DOCX(Word 서식)에 함께 쓰인다.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Font {
+    Serif,
+    Sans,
+    Mono,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportStyle {
+    pub id: String,
+    pub name: String,
+    pub font: Font,
+    /// 본문 글자 크기 (pt)
+    pub size: f32,
+    /// 줄 간격 (글자 크기의 배수)
+    pub line_height: f32,
+    /// 문단 사이 (em)
+    pub para_gap: f32,
+    /// 첫 줄 들여쓰기 (em)
+    pub indent: f32,
+    /// 양쪽 맞춤
+    pub justify: bool,
+    /// 제목 가운데
+    pub center_headings: bool,
+    /// 쪽 여백 (mm, PDF·Word)
+    pub margin: u32,
+    /// 기본 스타일인가 (고칠 때는 사본을 만든다)
+    #[serde(default)]
+    pub builtin: bool,
+}
+
+impl ExportStyle {
+    #[allow(clippy::too_many_arguments)]
+    fn preset(
+        id: &str,
+        name: &str,
+        font: Font,
+        size: f32,
+        lh: f32,
+        gap: f32,
+        indent: f32,
+        justify: bool,
+        center: bool,
+        margin: u32,
+    ) -> Self {
+        ExportStyle {
+            id: id.into(),
+            name: name.into(),
+            font,
+            size,
+            line_height: lh,
+            para_gap: gap,
+            indent,
+            justify,
+            center_headings: center,
+            margin,
+            builtin: true,
+        }
+    }
+}
+
+/// 기본 스타일들 (첫 번째가 기본값)
+pub fn presets() -> Vec<ExportStyle> {
+    vec![
+        ExportStyle::preset(
+            "builtin:serif",
+            "기본 명조",
+            Font::Serif,
+            11.0,
+            1.85,
+            0.7,
+            0.0,
+            false,
+            false,
+            25,
+        ),
+        ExportStyle::preset(
+            "builtin:sans",
+            "깔끔한 고딕",
+            Font::Sans,
+            10.5,
+            1.75,
+            0.8,
+            0.0,
+            false,
+            false,
+            25,
+        ),
+        ExportStyle::preset(
+            "builtin:book",
+            "책",
+            Font::Serif,
+            10.5,
+            1.8,
+            0.0,
+            1.0,
+            true,
+            true,
+            22,
+        ),
+        ExportStyle::preset(
+            "builtin:review",
+            "검토용 (넓은 줄)",
+            Font::Serif,
+            12.0,
+            2.3,
+            0.6,
+            0.0,
+            false,
+            false,
+            30,
+        ),
+        ExportStyle::preset(
+            "builtin:mono",
+            "타자기",
+            Font::Mono,
+            10.5,
+            1.7,
+            0.9,
+            0.0,
+            false,
+            false,
+            25,
+        ),
+    ]
+}
+
+pub fn default_style() -> ExportStyle {
+    presets().remove(0)
+}
+
+fn family(f: Font) -> &'static str {
+    match f {
+        Font::Serif => "'Noto Serif KR','AppleMyungjo','Batang',serif",
+        Font::Sans => "'Apple SD Gothic Neo','Noto Sans KR','Malgun Gothic',sans-serif",
+        Font::Mono => "'D2Coding','Menlo','Consolas',monospace",
+    }
+}
+
+/// Word 글꼴 (라틴, 한글)
+pub(crate) fn word_fonts(f: Font) -> (&'static str, &'static str) {
+    match f {
+        Font::Serif => ("Georgia", "AppleMyungjo"),
+        Font::Sans => ("Helvetica Neue", "Apple SD Gothic Neo"),
+        Font::Mono => ("Menlo", "D2Coding"),
+    }
+}
+
+/// 본문 꾸밈 CSS. `scope`는 선택자 앞에 붙일 것 (예: `#print-root`), 비면 문서 전체
+pub fn css(s: &ExportStyle, scope: &str) -> String {
+    let sc = |sel: &str| -> String {
+        if scope.is_empty() {
+            sel.to_string()
+        } else {
+            sel.split(',')
+                .map(|x| format!("{scope} {}", x.trim()))
+                .collect::<Vec<_>>()
+                .join(",")
+        }
+    };
+    let root = if scope.is_empty() {
+        "body".to_string()
+    } else {
+        scope.to_string()
+    };
+    let align = if s.justify {
+        "justify;text-justify:inter-character"
+    } else {
+        "left"
+    };
+    let head_align = if s.center_headings { "center" } else { "left" };
+    let indent = if s.indent > 0.0 {
+        format!("{}em", s.indent)
+    } else {
+        "0".into()
+    };
+    format!(
+        "{root}{{font-family:{fam};font-size:{size}pt;line-height:{lh};color:#111;word-break:keep-all;text-align:{align}}}\
+    {p}{{margin:0 0 {gap}em;text-indent:{indent};orphans:2;widows:2}}\
+    {h}{{line-height:1.3;text-align:{head_align};text-indent:0;break-after:avoid}}\
+    {h1}{{font-size:1.75em;margin:0 0 1em}}{h2}{{font-size:1.35em;margin:1.6em 0 .6em}}{h3}{{font-size:1.15em;margin:1.3em 0 .5em}}\
+    {li}{{text-indent:0}}{bq}{{margin:1em 0 1em .5em;padding-left:1em;border-left:2px solid #bbb;color:#444}}{bqp}{{text-indent:0}}\
+    {mark}{{background:#fff3a0}}{img}{{max-width:100%}}{fig}{{margin:1.2em 0;text-align:center;text-indent:0}}{cap}{{font-size:.85em;color:#555}}\
+    {hr}{{border:0;border-top:1px solid #ccc;margin:1.8em 0}}{pre}{{white-space:pre-wrap;font:.85em/1.5 Menlo,monospace;background:#f5f5f5;padding:.8em;text-align:left}}\
+    {table}{{border-collapse:collapse;width:100%;margin:1em 0;font-size:.92em}}{cell}{{border:1px solid #bbb;padding:.3em .55em;vertical-align:top;text-indent:0;text-align:left}}{th}{{background:#f2f2f2}}\
+    {fn}{{font-size:.85em;border-top:1px solid #ccc;margin-top:2.5em;padding-top:.5em}}",
+        fam = family(s.font),
+        size = s.size,
+        lh = s.line_height,
+        gap = s.para_gap,
+        p = sc("p"),
+        h = sc("h1,h2,h3,h4,h5,h6"),
+        h1 = sc("h1"),
+        h2 = sc("h2"),
+        h3 = sc("h3"),
+        li = sc("li"),
+        bq = sc("blockquote"),
+        bqp = sc("blockquote p"),
+        mark = sc("mark"),
+        img = sc("img"),
+        fig = sc("figure"),
+        cap = sc("figcaption"),
+        hr = sc("hr"),
+        pre = sc("pre"),
+        table = sc("table"),
+        cell = sc("th,td"),
+        th = sc("th"),
+        fn = sc(".footnotes"),
+    )
+}
+
+/// HTML 문서용 CSS (화면에서 읽기 좋게 가운데 단)
+pub fn document_css(s: &ExportStyle) -> String {
+    format!(
+        "body{{max-width:40em;margin:3em auto;padding:0 1em}}{}@page{{margin:{m}mm}}",
+        css(s, ""),
+        m = s.margin
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_and_css() {
+        let p = presets();
+        assert_eq!(p.len(), 5);
+        assert!(p.iter().all(|s| s.builtin && s.id.starts_with("builtin:")));
+        let book = p.iter().find(|s| s.id == "builtin:book").unwrap();
+        let c = css(book, "#print-root");
+        assert!(c.contains("#print-root p{margin:0 0 0em;text-indent:1em"));
+        assert!(c.contains("text-align:justify"));
+        assert!(c.contains("#print-root h1,#print-root h2"));
+        let d = document_css(&default_style());
+        assert!(d.starts_with("body{max-width:40em") && d.contains("font-size:11pt"));
+        let j = serde_json::to_string(book).unwrap();
+        assert!(j.contains("\"lineHeight\":1.8") && j.contains("\"centerHeadings\":true"));
+    }
+}

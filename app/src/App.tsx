@@ -1,12 +1,13 @@
 // 글방 v2 화면 — Ulysses와 같은 배치: 라이브러리 │ 시트 목록 │ 에디터 │ 대시보드.
 // 아직 동작하지 않는 기능은 보라색 점선(‘준비 중’)으로 보이고, 누르면 어느 단계에서 만들지 알려 준다.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, inTauri, isTextFile, FAVORITES_FILTER, RECENT_FILTER, SHEET_LINK, type Extras, type ProjectStats, type Filter, type FilterRule, type Goal, type GoalView, type LibraryTree, type SheetRow, type TreeNode, type ProjectView, type UpdateInfo } from './api';
+import { api, inTauri, isTextFile, FAVORITES_FILTER, RECENT_FILTER, SHEET_LINK, type ExportStyle, type Extras, type ProjectStats, type Filter, type FilterRule, type Goal, type GoalView, type LibraryTree, type SheetRow, type TreeNode, type ProjectView, type UpdateInfo } from './api';
 import { Editor, type EditorHandle, type EditorPrefs } from './Editor';
 import { Palette, MARKUPS } from './Palette';
 import { rowCells, TABLE_TEMPLATE, type Line, type Stats } from './markup';
 import { DialogHost, ask, confirmAsk } from './Dialog';
 import { PublishPanel } from './Publish';
+import { StyleEditor } from './StyleEditor';
 import { AttachBox, BacklinksBox, BookmarksBox, CreatedEdit, HistoryChart, NotesBox } from './Extras';
 
 type Panes = 3 | 2 | 1;
@@ -124,6 +125,25 @@ export function App() {
   const [tplMenu, setTplMenu] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [styles, setStyles] = useState<ExportStyle[]>([]);
+  const [styleId, setStyleId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('gb.exportStyle') ?? 'builtin:serif';
+    } catch {
+      return 'builtin:serif';
+    }
+  });
+  const [styleEdit, setStyleEdit] = useState<ExportStyle | null>(null);
+  useEffect(() => {
+    if (exportOpen) void api.exportStyles().then(setStyles);
+  }, [exportOpen]);
+  useEffect(() => {
+    try {
+      localStorage.setItem('gb.exportStyle', styleId);
+    } catch {
+      /* 저장 못 해도 괜찮음 */
+    }
+  }, [styleId]);
   const back = useRef<string[]>([]);
   const fwd = useRef<string[]>([]);
   const editor = useRef<EditorHandle>(null);
@@ -522,13 +542,13 @@ export function App() {
     try {
       if (format === 'pdf') {
         setExportOpen(false);
-        await api.printHtml(await api.exportSheets(paths, 'fragment', title));
+        await api.printHtml(await api.exportSheets(paths, 'fragment', title, styleId), styleId);
         return;
       }
       if (format === 'docx' || format === 'epub') {
-        if (await api.exportFile(paths, format, title)) say('내보냈습니다');
+        if (await api.exportFile(paths, format, title, styleId)) say('내보냈습니다');
       } else {
-        const content = await api.exportSheets(paths, format, title);
+        const content = await api.exportSheets(paths, format, title, styleId);
         if (await api.saveFileAs(content, `${title}.${format}`, format)) say('내보냈습니다');
       }
       setExportOpen(false);
@@ -1475,6 +1495,18 @@ export function App() {
           <div className="panel" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="내보내기">
             <h2>내보내기</h2>
             <p className="hint">코멘트·지울 표시·추가자료는 빠집니다.</p>
+            <div className="export-row">
+              <b>스타일</b>
+              <select value={styleId} onChange={(e) => setStyleId(e.target.value)}>
+                {styles.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                    {s.builtin ? '' : ' ★'}
+                  </option>
+                ))}
+              </select>
+              <button onClick={() => setStyleEdit(styles.find((s) => s.id === styleId) ?? styles[0] ?? null)}>편집…</button>
+            </div>
             {(['sheet', 'group'] as const).map((scope) => (
               <div key={scope} className="export-row">
                 <b>{scope === 'sheet' ? '이 시트' : `‘${place?.name ?? ''}’ 전체`}</b>
@@ -1488,6 +1520,24 @@ export function App() {
             <p className="hint small">PDF는 인쇄 창이 열리면 왼쪽 아래 ‘PDF’ › ‘PDF로 저장’을 고르세요. Word(.docx)는 Pages·한글에서도 열립니다.</p>
           </div>
         </div>
+      )}
+
+      {styleEdit && (
+        <StyleEditor
+          value={styleEdit}
+          say={say}
+          onClose={() => setStyleEdit(null)}
+          onSaved={(s) => {
+            setStyleEdit(null);
+            setStyleId(s.id);
+            void api.exportStyles().then(setStyles);
+          }}
+          onDeleted={() => {
+            setStyleEdit(null);
+            setStyleId('builtin:serif');
+            void api.exportStyles().then(setStyles);
+          }}
+        />
       )}
 
       {publishOpen && (

@@ -515,8 +515,9 @@ impl AppState {
     }
 
     /// 내보내기: 시트 경로들(순서대로) → 글. 추가자료는 뺀다.
-    pub fn export(&self, paths: &[String], format: &str, title: &str) -> R<String> {
+    pub fn export(&self, paths: &[String], format: &str, title: &str, style: &str) -> R<String> {
         let texts = self.export_texts(paths)?;
+        let css = geulbang_export::style::document_css(&self.export_style(style));
         let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
         let f = match format {
             "md" => geulbang_export::Format::Markdown,
@@ -527,19 +528,30 @@ impl AppState {
         Ok(geulbang_export::export(
             &refs,
             f,
-            &geulbang_export::Options { title, css: None },
+            &geulbang_export::Options {
+                title,
+                css: Some(&css),
+            },
         ))
     }
 
     /// DOCX·ePub 파일로 내보내기
-    pub fn export_file(&self, paths: &[String], format: &str, title: &str, dest: &str) -> R<()> {
+    pub fn export_file(
+        &self,
+        paths: &[String],
+        format: &str,
+        title: &str,
+        dest: &str,
+        style: &str,
+    ) -> R<()> {
         let texts = self.export_texts(paths)?;
+        let style = self.export_style(style);
         let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
         let bytes = match format {
-            "docx" => geulbang_export::docx(&refs, title),
+            "docx" => geulbang_export::docx(&refs, title, &style),
             "epub" => {
                 let id = geulbang_core::new_id();
-                geulbang_export::epub(&refs, title, &id, &now_rfc3339())
+                geulbang_export::epub(&refs, title, &id, &now_rfc3339(), &style)
             }
             _ => return Err(format!("모르는 형식: {format}")),
         };
@@ -765,7 +777,7 @@ mod tests {
         let s2 = st.new_sheet(&tree.projects[0].main, "# 나").unwrap();
         st.save_info(&s2.path, |i| i.material = true).unwrap();
         let html = st
-            .export(&[s1.path.clone(), s2.path.clone()], "html-body", "t")
+            .export(&[s1.path.clone(), s2.path.clone()], "html-body", "t", "")
             .unwrap();
         assert!(
             html.contains("<strong>굵게</strong>")
