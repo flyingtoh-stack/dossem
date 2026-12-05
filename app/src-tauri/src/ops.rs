@@ -497,7 +497,7 @@ impl AppState {
     }
 
     /// 내보낼 글들 (추가자료 빼고, 그림 경로는 절대 경로로)
-    fn export_texts(&self, paths: &[String]) -> R<Vec<String>> {
+    pub(crate) fn export_texts(&self, paths: &[String]) -> R<Vec<String>> {
         let mut texts = Vec::new();
         for p in paths {
             let doc = self.load(p)?;

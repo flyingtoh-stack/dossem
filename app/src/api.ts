@@ -101,6 +101,21 @@ export interface DayCount {
   count: number;
 }
 export const SHEET_LINK = 'geulbang://sheet/';
+export type PublishKind = 'wordPress' | 'ghost' | 'microBlog';
+export interface PublishAccount {
+  id: string;
+  kind: PublishKind;
+  name: string;
+  url: string;
+  user: string;
+}
+export interface PublishReq {
+  account: string;
+  paths: string[];
+  title: string;
+  draft: boolean;
+  tags: string[];
+}
 
 export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -166,6 +181,13 @@ export interface Api {
   setProjectGoal(project: string, goal: Goal | null): Promise<ProjectStats>;
   writingHistory(days: number): Promise<DayCount[]>;
   openPath(path: string): Promise<void>;
+  // 발행 (비밀은 키체인)
+  publishAccounts(): Promise<PublishAccount[]>;
+  saveAccount(account: PublishAccount, secret: string): Promise<PublishAccount>;
+  deleteAccount(id: string): Promise<void>;
+  verifyAccount(id: string): Promise<string>;
+  publish(req: PublishReq): Promise<{ url: string | null; images: number }>;
+  openPreviousVersions(): Promise<void>;
   // 프로젝트 메뉴·템플릿
   renameProject(project: string, name: string): Promise<void>;
   setProjectArchived(project: string, archived: boolean): Promise<void>;
@@ -315,6 +337,12 @@ const tauriApi: Api = {
   setProjectGoal: (project, goal) => invoke('set_project_goal', { project, goal }),
   writingHistory: (days) => invoke('writing_history', { days }),
   openPath: (path) => invoke('open_path', { path }),
+  publishAccounts: () => invoke('publish_accounts'),
+  saveAccount: (account, secret) => invoke('save_account', { account, secret }),
+  deleteAccount: (id) => invoke('delete_account', { id }),
+  verifyAccount: (id) => invoke('verify_account', { id }),
+  publish: (req) => invoke('publish_sheets', { req }),
+  openPreviousVersions: () => invoke('open_previous_versions'),
   renameProject: (project, name) => invoke('rename_project', { project, name }),
   setProjectArchived: (project, archived) => invoke('set_project_archived', { project, archived }),
   templates: (project) => invoke('templates', { project }),
@@ -333,6 +361,7 @@ function memoryApi(): Api {
   const goals = new Map<string, Goal | null>();
   const filters = new Map<string, Filter>();
   const extras = new Map<string, Extras>();
+  const pubAccounts: PublishAccount[] = [];
   const ex = (p: string) => {
     if (!extras.has(p)) extras.set(p, { notes: [], bookmarks: [], attachments: [] });
     return extras.get(p)!;
@@ -504,6 +533,20 @@ function memoryApi(): Api {
         return { date: d.toISOString().slice(0, 10), count: i === days - 1 ? 0 : Math.round(Math.abs(Math.sin(i)) * 800) };
       }),
     openPath: async () => {},
+    publishAccounts: async () => [...pubAccounts],
+    saveAccount: async (a) => {
+      const b = { ...a, id: a.id || `a${++n}`, name: a.name || a.url || 'micro.blog' };
+      pubAccounts.splice(0, pubAccounts.length, ...pubAccounts.filter((x) => x.id !== b.id), b);
+      return b;
+    },
+    deleteAccount: async (id) => {
+      pubAccounts.splice(0, pubAccounts.length, ...pubAccounts.filter((x) => x.id !== id));
+    },
+    verifyAccount: async () => '미리보기에서는 연결하지 않습니다',
+    publish: async () => {
+      throw new Error('미리보기에서는 발행할 수 없습니다');
+    },
+    openPreviousVersions: async () => {},
     renameProject: async (proj, name) => {
       const p = tree.projects.find((x) => x.path === proj);
       if (p) p.name = name;

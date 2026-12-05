@@ -6,6 +6,7 @@ import { Editor, type EditorHandle, type EditorPrefs } from './Editor';
 import { Palette, MARKUPS } from './Palette';
 import { rowCells, TABLE_TEMPLATE, type Line, type Stats } from './markup';
 import { DialogHost, ask, confirmAsk } from './Dialog';
+import { PublishPanel } from './Publish';
 import { AttachBox, BacklinksBox, BookmarksBox, CreatedEdit, HistoryChart, NotesBox } from './Extras';
 
 type Panes = 3 | 2 | 1;
@@ -63,7 +64,6 @@ function loadPrefs(): Prefs {
 /** 준비 중 기능 → 만들 단계 */
 const TODO_STAGE: Record<string, string> = {
   '쓰기 도구(AI)': 'M7 교정·AI',
-  발행: 'M7 발행 (WordPress·Ghost·Micro.blog)',
   'iCloud 동기화': 'M8 동기화·iPad',
 };
 
@@ -123,6 +123,7 @@ export function App() {
   const [templates, setTemplates] = useState<SheetRow[]>([]);
   const [tplMenu, setTplMenu] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
   const back = useRef<string[]>([]);
   const fwd = useRef<string[]>([]);
   const editor = useRef<EditorHandle>(null);
@@ -1074,9 +1075,9 @@ export function App() {
               <button title="내보내기 (⇧⌘E)" onClick={() => setExportOpen(true)}>
                 <Ico name="share" />
               </button>
-              <Todo name="발행" onTodo={todo}>
-                <span className="tb-in">⇡</span>
-              </Todo>
+              <button className="tb-in" title="발행 (WordPress·Ghost·Micro.blog)" onClick={() => setPublishOpen(true)}>
+                ⇡
+              </button>
             </span>
             <button className={`tbtn${dash ? ' on' : ''}`} title="대시보드 (⌘4)" onClick={() => setDash((d) => !d)}>
               <Ico name="panel" />
@@ -1454,6 +1455,12 @@ export function App() {
                 </button>
               )}
             </div>
+            <p className="hint small">
+              업데이트할 때마다 원고를 먼저 백업하고, 쓰던 앱은 ‘이전 버전’ 보관함에 남깁니다 (최근 3개).{' '}
+              <button className="link inline" onClick={() => void api.openPreviousVersions().catch((e) => say(String(e)))}>
+                이전 버전 보관함 열기
+              </button>
+            </p>
             <p className="hint">
               <span className="todo-chip">보라색 점선</span> 은 아직 준비 중인 기능입니다 (누르면 만들 단계를 알려 줌).
               <br />
@@ -1481,6 +1488,17 @@ export function App() {
             <p className="hint small">PDF는 인쇄 창이 열리면 왼쪽 아래 ‘PDF’ › ‘PDF로 저장’을 고르세요. Word(.docx)는 Pages·한글에서도 열립니다.</p>
           </div>
         </div>
+      )}
+
+      {publishOpen && (
+        <PublishPanel
+          sheetPaths={current ? [current.path] : []}
+          groupPaths={place?.kind === 'trash' ? [] : rows.map((r) => r.path)}
+          groupName={place?.name ?? ''}
+          tags={currentRow?.keywords ?? []}
+          onClose={() => setPublishOpen(false)}
+          say={say}
+        />
       )}
 
       {filterEdit && <FilterEditor value={filterEdit} onSave={(f) => void saveFilter(f)} onClose={() => setFilterEdit(null)} />}

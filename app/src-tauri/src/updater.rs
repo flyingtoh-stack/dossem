@@ -143,7 +143,8 @@ pub fn current_bundle() -> Option<PathBuf> {
 }
 
 /// 지금 앱을 새 앱으로 바꿔치기. 실패하면 원래 앱을 되돌린다.
-pub fn swap(current: &Path, new_app: &Path) -> Result<(), String> {
+/// `keep`이 있으면 쓰던 앱을 그 자리(버전 이름)에 보관하고, 그 폴더에는 최근 3개만 남긴다.
+pub fn swap(current: &Path, new_app: &Path, keep: Option<&Path>) -> Result<(), String> {
     let backup = current.with_extension("app.old");
     let _ = std::fs::remove_dir_all(&backup);
     std::fs::rename(current, &backup)
@@ -152,8 +153,47 @@ pub fn swap(current: &Path, new_app: &Path) -> Result<(), String> {
         let _ = std::fs::rename(&backup, current);
         return Err(format!("새 앱을 넣지 못함: {e}"));
     }
-    let _ = std::fs::remove_dir_all(&backup);
+    match keep {
+        Some(k) => {
+            if let Some(dir) = k.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::remove_dir_all(k);
+            if move_dir(&backup, k).is_err() {
+                let _ = std::fs::remove_dir_all(&backup);
+            }
+            if let Some(dir) = k.parent() {
+                prune_versions(dir, 3);
+            }
+        }
+        None => {
+            let _ = std::fs::remove_dir_all(&backup);
+        }
+    }
     Ok(())
+}
+
+/// 보관한 이전 버전 앱은 최근 `n`개만
+fn prune_versions(dir: &Path, n: usize) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut apps: Vec<(std::time::SystemTime, std::path::PathBuf)> = rd
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("app"))
+        .map(|e| {
+            (
+                e.metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH),
+                e.path(),
+            )
+        })
+        .collect();
+    apps.sort_by_key(|a| std::cmp::Reverse(a.0));
+    for (_, p) in apps.into_iter().skip(n) {
+        let _ = std::fs::remove_dir_all(p);
+    }
 }
 
 /// 같은 디스크면 이름 바꾸기, 아니면 복사
@@ -216,7 +256,13 @@ mod tests {
         std::fs::create_dir_all(&cur).unwrap();
         std::fs::write(cur.join("geulbang-app"), "old").unwrap();
         let bundle = t.path().join("Applications/글방 v2.app");
-        swap(&bundle, &new_app).unwrap();
+        let keep = t.path().join("이전 버전/글방 v2 0.1.0.app");
+        swap(&bundle, &new_app, Some(&keep)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(keep.join("Contents/MacOS/geulbang-app")).unwrap(),
+            "old",
+            "쓰던 앱은 이전 버전 폴더에 보관"
+        );
         assert_eq!(
             std::fs::read_to_string(bundle.join("Contents/MacOS/geulbang-app")).unwrap(),
             "new"
