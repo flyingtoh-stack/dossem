@@ -193,7 +193,7 @@ impl Doc {
 }
 
 /// 시트들(순서대로) → .docx 바이트
-pub fn docx(sheets: &[&str], title: &str) -> Vec<u8> {
+pub fn docx(sheets: &[&str], title: &str, style: &crate::ExportStyle) -> Vec<u8> {
     let src = sheets.join("\n\n");
     let mut d = Doc::default();
     let blocks = parse_blocks(&src);
@@ -304,10 +304,11 @@ pub fn docx(sheets: &[&str], title: &str) -> Vec<u8> {
             BlockKind::RawBlock => d.para(None, "", &Doc::run(body, Look::default())),
         }
     }
-    pack(d, title)
+    pack(d, title, style)
 }
 
-fn pack(d: Doc, title: &str) -> Vec<u8> {
+fn pack(d: Doc, title: &str, style: &crate::ExportStyle) -> Vec<u8> {
+    let margin = (style.margin as f32 * 56.7).round() as u32;
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opt = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut put = |name: &str, data: &[u8]| {
@@ -332,7 +333,7 @@ fn pack(d: Doc, title: &str) -> Vec<u8> {
     put("word/_rels/document.xml.rels", rels.as_bytes());
     put(
         "word/document.xml",
-        format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><w:body>{}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1701\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"851\" w:footer=\"992\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>", d.body).as_bytes(),
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><w:body>{}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"{margin}\" w:right=\"{margin}\" w:bottom=\"{margin}\" w:left=\"{margin}\" w:header=\"851\" w:footer=\"992\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>", d.body).as_bytes(),
     );
     let mut notes = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:footnotes xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>");
     for (i, n) in d.notes.iter().enumerate() {
@@ -340,7 +341,7 @@ fn pack(d: Doc, title: &str) -> Vec<u8> {
     }
     notes.push_str("</w:footnotes>");
     put("word/footnotes.xml", notes.as_bytes());
-    put("word/styles.xml", STYLES.as_bytes());
+    put("word/styles.xml", styles_xml(style).as_bytes());
     for (name, bytes) in &d.media {
         put(&format!("word/media/{name}"), bytes);
     }
@@ -351,7 +352,31 @@ const CONTENT_TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="
 
 const ROOT_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>"#;
 
-const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:eastAsia="AppleMyungjo" w:cs="Georgia"/><w:sz w:val="22"/><w:lang w:val="ko-KR" w:eastAsia="ko-KR"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="480" w:after="240"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="40"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="360" w:after="200"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="280" w:after="160"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val="3"/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading5"><w:name w:val="heading 5"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val="4"/></w:pPr><w:rPr><w:b/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading6"><w:name w:val="heading 6"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val="5"/></w:pPr><w:rPr><w:b/><w:i/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:left="720" w:right="360"/><w:pBdr><w:left w:val="single" w:sz="12" w:space="12" w:color="CCCCCC"/></w:pBdr></w:pPr><w:rPr><w:color w:val="555555"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="60"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="276" w:lineRule="auto"/><w:shd w:val="clear" w:color="auto" w:fill="F5F5F5"/></w:pPr><w:rPr><w:rFonts w:ascii="Menlo" w:hAnsi="Menlo" w:eastAsia="D2Coding"/><w:sz w:val="19"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="18"/></w:rPr></w:style><w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style><w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="2F6F73"/><w:u w:val="single"/></w:rPr></w:style></w:styles>"#;
+const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{LATIN}" w:hAnsi="{LATIN}" w:eastAsia="{KO}" w:cs="{LATIN}"/><w:sz w:val="{SIZE}"/><w:lang w:val="ko-KR" w:eastAsia="ko-KR"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="{AFTER}" w:line="{LINE}" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:ind w:firstLine="{IND}"/><w:jc w:val="{JC}"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="480" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="{HJC}"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="40"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="360" w:after="200"/><w:ind w:firstLine="0"/><w:jc w:val="{HJC}"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="280" w:after="160"/><w:ind w:firstLine="0"/><w:jc w:val="{HJC}"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:ind w:firstLine="0"/><w:jc w:val="{HJC}"/><w:outlineLvl w:val="3"/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading5"><w:name w:val="heading 5"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:ind w:firstLine="0"/><w:jc w:val="{HJC}"/><w:outlineLvl w:val="4"/></w:pPr><w:rPr><w:b/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading6"><w:name w:val="heading 6"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:ind w:firstLine="0"/><w:jc w:val="{HJC}"/><w:outlineLvl w:val="5"/></w:pPr><w:rPr><w:b/><w:i/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:left="720" w:right="360" w:firstLine="0"/><w:pBdr><w:left w:val="single" w:sz="12" w:space="12" w:color="CCCCCC"/></w:pBdr></w:pPr><w:rPr><w:color w:val="555555"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="60"/><w:jc w:val="left"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="276" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="left"/><w:shd w:val="clear" w:color="auto" w:fill="F5F5F5"/></w:pPr><w:rPr><w:rFonts w:ascii="Menlo" w:hAnsi="Menlo" w:eastAsia="D2Coding"/><w:sz w:val="19"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="18"/></w:rPr></w:style><w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style><w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="2F6F73"/><w:u w:val="single"/></w:rPr></w:style></w:styles>"#;
+
+/// 스타일 → Word 서식 (styles.xml)
+fn styles_xml(s: &crate::ExportStyle) -> String {
+    let (latin, ko) = crate::style::word_fonts(s.font);
+    let twip_per_em = s.size * 20.0;
+    STYLES
+        .replace("{LATIN}", latin)
+        .replace("{KO}", ko)
+        .replace("{SIZE}", &((s.size * 2.0).round() as u32).to_string())
+        .replace(
+            "{LINE}",
+            &((s.line_height * 240.0).round() as u32).to_string(),
+        )
+        .replace(
+            "{AFTER}",
+            &((s.para_gap * twip_per_em).round() as u32).to_string(),
+        )
+        .replace(
+            "{IND}",
+            &((s.indent * twip_per_em).round() as u32).to_string(),
+        )
+        .replace("{JC}", if s.justify { "both" } else { "left" })
+        .replace("{HJC}", if s.center_headings { "center" } else { "left" })
+}
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -372,7 +397,7 @@ pub(crate) mod tests {
             "# 1장 <바다>\n\n파도가 **친다** ::표시:: ||지울|| ++메모++^[출처 A]\n\n> 인용\n- 하나\n\n[링크](https://a.b) ![그림]({} \"캡션\")",
             t.display()
         );
-        let b = docx(&[&src], "책");
+        let b = docx(&[&src], "책", &crate::default_style());
         let doc = part(&b, "word/document.xml");
         assert!(doc.contains("<w:pStyle w:val=\"Heading1\"/>"));
         assert!(doc.contains("1장 &lt;바다&gt;"));
@@ -385,6 +410,23 @@ pub(crate) mod tests {
         assert!(part(&b, "word/footnotes.xml").contains("출처 A"));
         assert!(part(&b, "word/_rels/document.xml.rels").contains("https://a.b"));
         assert!(part(&b, "docProps/core.xml").contains("<dc:title>책</dc:title>"));
+        let st = part(&b, "word/styles.xml");
+        assert!(
+            st.contains("w:eastAsia=\"AppleMyungjo\"")
+                && st.contains("<w:sz w:val=\"22\"/>")
+                && !st.contains('{')
+        );
+        let book = crate::presets()
+            .into_iter()
+            .find(|s| s.id == "builtin:book")
+            .unwrap();
+        let b2 = docx(&[&src], "책", &book);
+        let st2 = part(&b2, "word/styles.xml");
+        assert!(
+            st2.contains("w:firstLine=\"210\"")
+                && st2.contains("<w:jc w:val=\"both\"/>")
+                && st2.contains("<w:jc w:val=\"center\"/>")
+        );
         let mut z = zip::ZipArchive::new(Cursor::new(&b[..])).unwrap();
         assert!(z.by_name("word/media/image1.png").is_ok());
         std::fs::remove_file(t).ok();

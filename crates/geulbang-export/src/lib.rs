@@ -9,8 +9,10 @@ use geulbang_markup::{
 
 mod docx;
 mod epub;
+pub mod style;
 pub use docx::docx;
 pub use epub::epub;
+pub use style::{default_style, presets, ExportStyle, Font};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -541,7 +543,7 @@ mod tests {
         let tx = export(&[s], Format::Text, &opt());
         assert!(tx.starts_with("이름\t나이\n가\t3"));
         assert!(export(&[s], Format::Markdown, &opt()).contains("|:--|--:|"));
-        let d = crate::docx(&[s], "표");
+        let d = crate::docx(&[s], "표", &crate::default_style());
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(&d[..])).unwrap();
         let mut x = String::new();
         std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut x)

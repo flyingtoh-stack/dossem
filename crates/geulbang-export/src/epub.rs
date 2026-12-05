@@ -35,7 +35,13 @@ fn xhtml(html: &str) -> String {
 }
 
 /// 시트들(장 순서대로) → .epub 바이트. `id`는 책 고유 번호(UUID), `modified`는 `2026-12-05T00:00:00Z` 꼴.
-pub fn epub(chapters: &[&str], title: &str, id: &str, modified: &str) -> Vec<u8> {
+pub fn epub(
+    chapters: &[&str],
+    title: &str,
+    id: &str,
+    modified: &str,
+    style: &crate::ExportStyle,
+) -> Vec<u8> {
     let mut images: Vec<(String, String, Vec<u8>)> = Vec::new(); // (원래 경로, 책 안 이름, 바이트)
     let mut pages = Vec::new();
     for (n, text) in chapters.iter().enumerate() {
@@ -89,7 +95,11 @@ pub fn epub(chapters: &[&str], title: &str, id: &str, modified: &str) -> Vec<u8>
         zip.write_all(data).expect("zip");
     };
     put("META-INF/container.xml", br#"<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#);
-    put("OEBPS/style.css", CSS.as_bytes());
+    // 전자책은 읽는 앱이 쪽을 나누므로 여백·쪽 설정은 빼고 글 꾸밈만
+    put(
+        "OEBPS/style.css",
+        format!("{CSS}{}", crate::style::css(style, "")).as_bytes(),
+    );
     let mut manifest = String::from("<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>");
     let mut spine = String::new();
     let mut nav = String::new();
@@ -139,6 +149,7 @@ mod tests {
             "내 책",
             "1234",
             "2026-12-05T00:00:00Z",
+            &crate::default_style(),
         );
         let mut z = zip::ZipArchive::new(Cursor::new(&b[..])).unwrap();
         assert_eq!(z.by_index(0).unwrap().name(), "mimetype");

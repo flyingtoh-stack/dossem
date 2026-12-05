@@ -10,3 +10,7 @@ publish.workspace = true
 geulbang-markup = { path = "../geulbang-markup" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 imagesize = "0.13"
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
