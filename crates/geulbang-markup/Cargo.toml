@@ -1,0 +1,10 @@
+[package]
+name = "geulbang-markup"
+description = "글방 마크업 해석기 — 문단 단위 구문, 글자 표시, 통계, 문장 경계 (네이티브·WASM 공용)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { workspace = true }
