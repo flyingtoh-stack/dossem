@@ -29,8 +29,10 @@ pub fn stats(text: &str) -> Stats {
             | BlockKind::Heading { .. }
             | BlockKind::Quote
             | BlockKind::ListItem { .. }
-            | BlockKind::Code => true,
+            | BlockKind::Code
+            | BlockKind::TableRow => true,
             BlockKind::Empty
+            | BlockKind::TableSep
             | BlockKind::Divider
             | BlockKind::CodeFence { .. }
             | BlockKind::CodeFenceEnd
@@ -41,10 +43,19 @@ pub fn stats(text: &str) -> Stats {
         if !counted {
             continue;
         }
-        let visible = visible_text(
-            &text[b.content_start..b.end],
-            matches!(b.kind, BlockKind::Code),
-        );
+        let visible = if b.kind == BlockKind::TableRow {
+            let row = &text[b.start..b.end];
+            crate::table_cells(row)
+                .into_iter()
+                .map(|(s, e)| visible_text(&row[s..e], false))
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            visible_text(
+                &text[b.content_start..b.end],
+                matches!(b.kind, BlockKind::Code),
+            )
+        };
         let trimmed = visible.trim();
         if trimmed.is_empty() {
             continue;

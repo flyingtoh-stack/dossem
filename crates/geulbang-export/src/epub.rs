@@ -4,7 +4,7 @@ use crate::{esc, to_html};
 use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 
-const CSS: &str = "body{font-family:serif;line-height:1.8;margin:0 1em}h1,h2,h3{line-height:1.3;page-break-after:avoid}p{margin:0 0 .8em}blockquote{margin:1em 0 1em 1em;padding-left:1em;border-left:3px solid #ccc;color:#555}mark{background:#fff3a0}img{max-width:100%}figure{margin:1.5em 0;text-align:center}figcaption{font-size:.9em;color:#666}hr{border:0;border-top:1px solid #ccc;margin:2em 0}pre{white-space:pre-wrap;font-size:.9em;background:#f5f5f5;padding:.8em}.footnotes{font-size:.9em;border-top:1px solid #ddd;margin-top:3em}";
+const CSS: &str = "body{font-family:serif;line-height:1.8;margin:0 1em}h1,h2,h3{line-height:1.3;page-break-after:avoid}p{margin:0 0 .8em}blockquote{margin:1em 0 1em 1em;padding-left:1em;border-left:3px solid #ccc;color:#555}mark{background:#fff3a0}img{max-width:100%}figure{margin:1.5em 0;text-align:center}figcaption{font-size:.9em;color:#666}hr{border:0;border-top:1px solid #ccc;margin:2em 0}pre{white-space:pre-wrap;font-size:.9em;background:#f5f5f5;padding:.8em}.footnotes{font-size:.9em;border-top:1px solid #ddd;margin-top:3em}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #bbb;padding:.3em .5em;vertical-align:top}th{background:#f2f2f2}";
 
 fn media_type(ext: &str) -> Option<&'static str> {
     Some(match ext.to_lowercase().as_str() {

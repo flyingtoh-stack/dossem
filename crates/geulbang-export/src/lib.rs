@@ -3,7 +3,9 @@
 //! 공통 규칙 — 코멘트(`++`, `%%`)·지울 표시(`||`)는 빼고, 주석은 글만 남기고, 원시 소스는 그대로 넣는다.
 //! 여러 시트는 순서대로 이어 붙인다(추가자료 빼기는 부르는 쪽에서).
 
-use geulbang_markup::{parse_blocks, parse_inline, BlockKind, InlineKind};
+use geulbang_markup::{
+    parse_blocks, parse_inline, table_align, table_cells, Align, Block, BlockKind, InlineKind,
+};
 
 mod docx;
 mod epub;
@@ -40,7 +42,7 @@ pub fn export(sheets: &[&str], format: Format, opt: &Options) -> String {
     }
 }
 
-pub const DEFAULT_CSS: &str = "body{max-width:40em;margin:3em auto;padding:0 1em;font:17px/1.8 'Noto Serif KR',serif;color:#222}h1,h2,h3{line-height:1.3}blockquote{margin-left:0;padding-left:1em;border-left:3px solid #ccc;color:#555}mark{background:#fff3a0}img{max-width:100%}figure{margin:1.5em 0}figcaption{font-size:.9em;color:#666;text-align:center}hr{border:0;border-top:1px solid #ccc;margin:2em 0}pre{background:#f5f5f5;padding:1em;overflow:auto}.footnotes{font-size:.9em;border-top:1px solid #ddd;margin-top:3em}";
+pub const DEFAULT_CSS: &str = "table{border-collapse:collapse;margin:1.2em 0;width:100%}th,td{border:1px solid #ccc;padding:.35em .6em;vertical-align:top}th{background:#f3f3f3}body{max-width:40em;margin:3em auto;padding:0 1em;font:17px/1.8 'Noto Serif KR',serif;color:#222}h1,h2,h3{line-height:1.3}blockquote{margin-left:0;padding-left:1em;border-left:3px solid #ccc;color:#555}mark{background:#fff3a0}img{max-width:100%}figure{margin:1.5em 0}figcaption{font-size:.9em;color:#666;text-align:center}hr{border:0;border-top:1px solid #ccc;margin:2em 0}pre{background:#f5f5f5;padding:1em;overflow:auto}.footnotes{font-size:.9em;border-top:1px solid #ddd;margin-top:3em}";
 
 /// 그림 경로를 절대 경로로 (`base` = 그 글이 있는 폴더). 웹 주소·절대 경로는 그대로.
 /// 여러 폴더의 글을 한 파일로 내보낼 때 그림을 찾을 수 있게 한다.
@@ -74,6 +76,49 @@ pub fn absolutize_images(text: &str, base: &str) -> String {
         out.push_str(&line[pos..]);
     }
     out
+}
+
+/// 이어진 표 줄들 (머리 줄·정렬·몸 줄)
+pub(crate) struct Table<'a> {
+    pub aligns: Vec<Align>,
+    pub head: Option<Vec<&'a str>>,
+    pub rows: Vec<Vec<&'a str>>,
+}
+
+/// `blocks[i]`부터 이어진 표 줄을 모아 표 하나로. 돌려주는 수 = 다음 블록 자리
+pub(crate) fn collect_table<'a>(src: &'a str, blocks: &[Block], i: usize) -> (Table<'a>, usize) {
+    let mut j = i;
+    while j < blocks.len() && matches!(blocks[j].kind, BlockKind::TableRow | BlockKind::TableSep) {
+        j += 1;
+    }
+    let line = |k: usize| &src[blocks[k].start..blocks[k].end];
+    let cells = |k: usize| -> Vec<&'a str> {
+        let l = &src[blocks[k].start..blocks[k].end];
+        table_cells(l).into_iter().map(|(s, e)| &l[s..e]).collect()
+    };
+    let has_head = j > i + 1
+        && blocks[i + 1].kind == BlockKind::TableSep
+        && blocks[i].kind == BlockKind::TableRow;
+    let aligns = if has_head {
+        table_align(line(i + 1))
+    } else {
+        vec![]
+    };
+    let head = has_head.then(|| cells(i));
+    let rows = (if has_head { i + 2 } else { i }..j)
+        .filter(|&k| blocks[k].kind == BlockKind::TableRow)
+        .map(cells)
+        .collect();
+    (Table { aligns, head, rows }, j)
+}
+
+fn align_attr(a: Option<&Align>) -> &'static str {
+    match a {
+        Some(Align::Left) => " style=\"text-align:left\"",
+        Some(Align::Center) => " style=\"text-align:center\"",
+        Some(Align::Right) => " style=\"text-align:right\"",
+        _ => "",
+    }
 }
 
 /// 글방 안 링크(시트끼리) — 내보낸 파일에서는 글만 남긴다
@@ -167,6 +212,7 @@ fn to_markdown(src: &str) -> String {
             | BlockKind::Divider
             | BlockKind::Empty => out.push(line.to_string()),
             BlockKind::Toc => out.push("[[_TOC_]]".to_string()),
+            BlockKind::TableSep => out.push(line.to_string()),
             _ => {
                 let prefix = &src[b.start..b.content_start];
                 out.push(format!("{prefix}{}", inline_plain(body, true, &mut notes)));
@@ -194,6 +240,17 @@ fn to_text(src: &str) -> String {
             | BlockKind::CodeFenceEnd
             | BlockKind::Toc => continue,
             BlockKind::Divider => out.push("* * *".to_string()),
+            BlockKind::TableSep => continue,
+            BlockKind::TableRow => {
+                let row = &src[b.start..b.end];
+                out.push(
+                    table_cells(row)
+                        .into_iter()
+                        .map(|(s, e)| inline_plain(&row[s..e], false, &mut notes))
+                        .collect::<Vec<_>>()
+                        .join("\t"),
+                )
+            }
             BlockKind::Code | BlockKind::RawBlock => out.push(body.to_string()),
             BlockKind::ListItem {
                 ordered: false,
@@ -325,7 +382,11 @@ pub(crate) fn to_html(src: &str) -> String {
             out.push_str(if o { "</li></ol>\n" } else { "</li></ul>\n" });
         }
     };
-    for b in &blocks {
+    let mut next = 0;
+    for (idx, b) in blocks.iter().enumerate() {
+        if idx < next {
+            continue;
+        }
         let body = &src[b.content_start..b.end];
         if !matches!(b.kind, BlockKind::ListItem { .. }) {
             close_lists(&mut out, &mut lists, 0);
@@ -377,6 +438,35 @@ pub(crate) fn to_html(src: &str) -> String {
                 out.push_str(&inline_html(body, &mut notes));
             }
             BlockKind::Divider => out.push_str("<hr>\n"),
+            BlockKind::TableRow | BlockKind::TableSep => {
+                let (tb, j) = collect_table(src, &blocks, idx);
+                next = j;
+                out.push_str("<table>\n");
+                if let Some(h) = &tb.head {
+                    out.push_str("<thead><tr>");
+                    for (k, c) in h.iter().enumerate() {
+                        out.push_str(&format!(
+                            "<th{}>{}</th>",
+                            align_attr(tb.aligns.get(k)),
+                            inline_html(c, &mut notes)
+                        ));
+                    }
+                    out.push_str("</tr></thead>\n");
+                }
+                out.push_str("<tbody>\n");
+                for r in &tb.rows {
+                    out.push_str("<tr>");
+                    for (k, c) in r.iter().enumerate() {
+                        out.push_str(&format!(
+                            "<td{}>{}</td>",
+                            align_attr(tb.aligns.get(k)),
+                            inline_html(c, &mut notes)
+                        ));
+                    }
+                    out.push_str("</tr>\n");
+                }
+                out.push_str("</tbody></table>\n");
+            }
             BlockKind::CodeFence { lang } => {
                 in_code = true;
                 if lang.is_empty() {
@@ -439,6 +529,24 @@ mod tests {
             title: "제목",
             css: None,
         }
+    }
+
+    #[test]
+    fn tables_export() {
+        let s = "| 이름 | 나이 |\n|:--|--:|\n| **가** | 3 |\n\n끝";
+        let h = export(&[s], Format::Html, &opt());
+        assert!(h.contains("<thead><tr><th style=\"text-align:left\">이름</th><th style=\"text-align:right\">나이</th></tr></thead>"));
+        assert!(h.contains("<td style=\"text-align:left\"><strong>가</strong></td>"));
+        assert!(h.contains("</table>\n<p>끝</p>"));
+        let tx = export(&[s], Format::Text, &opt());
+        assert!(tx.starts_with("이름\t나이\n가\t3"));
+        assert!(export(&[s], Format::Markdown, &opt()).contains("|:--|--:|"));
+        let d = crate::docx(&[s], "표");
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(&d[..])).unwrap();
+        let mut x = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut x)
+            .unwrap();
+        assert!(x.contains("<w:tbl>") && x.contains("<w:tblHeader/>"));
     }
 
     #[test]

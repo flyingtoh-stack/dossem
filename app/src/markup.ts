@@ -1,6 +1,6 @@
 // 에디터 실시간 마크업: Rust 해석기(WASM)가 준 결과로 꾸민다. 한글 조합 중에는 다시 해석하지 않는다.
-import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { RangeSetBuilder, StateEffect, StateField, type Extension } from '@codemirror/state';
+import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
+import { Prec, RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
 import init, { analyze, sentences, text_stats } from './wasm/geulbang_markup_wasm.js';
 
 export interface Stats {
@@ -57,6 +57,8 @@ const LINE_CLASS: Record<string, string> = {
   commentBlock: 'gb-commentblock',
   rawBlock: 'gb-rawblock',
   toc: 'gb-toc',
+  tableRow: 'gb-tr',
+  tableSep: 'gb-tr gb-tsep',
 };
 
 /** 각주는 작은 동그라미 거품으로 (내용은 마우스를 대면 보임) */
@@ -187,6 +189,151 @@ export function liveMarkup(onStats: (s: Stats | null, lines: Line[], text: strin
   );
   return [linesStore, plugin];
 }
+
+// ---------- 표: 커서가 밖에 있으면 칸으로 보이고, 들어가면 원문(| 칸 |) ----------
+const isRow = (s: string) => {
+  const t = s.trim();
+  return t.length >= 3 && t.startsWith('|') && t.endsWith('|');
+};
+const isSep = (s: string) => isRow(s) && s.includes('-') && /^[\s|:\-]+$/.test(s);
+
+/** 표 줄의 칸들 (`\|`는 칸 나눔 아님) */
+export function rowCells(line: string): string[] {
+  let t = line.trim();
+  if (t.startsWith('|')) t = t.slice(1);
+  if (t.endsWith('|') && !t.endsWith('\\|')) t = t.slice(0, -1);
+  const out: string[] = [];
+  let cur = '';
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '\\' && t[i + 1] === '|') {
+      cur += '|';
+      i++;
+    } else if (t[i] === '|') {
+      out.push(cur.trim());
+      cur = '';
+    } else cur += t[i];
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+const escHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** 칸 글의 굵게·기울임·표시·코드만 간단히 */
+const cellHtml = (s: string) =>
+  escHtml(s)
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[^\w])_(.+?)_(?!\w)/g, '$1<i>$2</i>')
+    .replace(/::(.+?)::/g, '<mark>$1</mark>')
+    .replace(/`(.+?)`/g, '<code>$1</code>')
+    .replace(/\+\+(.+?)\+\+/g, '')
+    .replace(/\|\|(.+?)\|\|/g, '<s>$1</s>')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '<u>$1</u>');
+
+class TableWidget extends WidgetType {
+  constructor(
+    readonly src: string,
+    readonly from: number,
+  ) {
+    super();
+  }
+  eq(o: TableWidget) {
+    return o.src === this.src && o.from === this.from;
+  }
+  toDOM(view: EditorView) {
+    const lines = this.src.split('\n');
+    const head = lines.length > 1 && isSep(lines[1]);
+    const aligns = head
+      ? rowCells(lines[1]).map((c) => (c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : c.startsWith(':') ? 'left' : ''))
+      : [];
+    const wrap = document.createElement('div');
+    wrap.className = 'gb-table';
+    wrap.title = '눌러서 고치기';
+    const table = document.createElement('table');
+    let off = this.from;
+    lines.forEach((l, i) => {
+      const at = off;
+      off += l.length + 1;
+      if (isSep(l)) return;
+      const tr = document.createElement('tr');
+      rowCells(l).forEach((c, k) => {
+        const td = document.createElement(head && i === 0 ? 'th' : 'td');
+        td.innerHTML = cellHtml(c) || '&nbsp;';
+        if (aligns[k]) td.style.textAlign = aligns[k];
+        tr.appendChild(td);
+      });
+      tr.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        // 누른 칸의 글 자리로 커서 (원문이 보이게)
+        const cell = (e.target as HTMLElement).closest('td,th');
+        const idx = cell ? [...tr.children].indexOf(cell) : 0;
+        let p = l.indexOf('|') + 1;
+        for (let n = 0; n < idx; n++) p = l.indexOf('|', p) + 1 || p;
+        while (l[p] === ' ') p++;
+        view.dispatch({ selection: { anchor: Math.min(at + p, view.state.doc.length) } });
+        view.focus();
+      });
+      table.appendChild(tr);
+    });
+    wrap.appendChild(table);
+    return wrap;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+function tableDecos(state: EditorState): DecorationSet {
+  const b = new RangeSetBuilder<Decoration>();
+  const doc = state.doc;
+  const sel = state.selection.main;
+  let n = 1;
+  while (n <= doc.lines) {
+    const first = doc.line(n);
+    if (!isRow(first.text)) {
+      n++;
+      continue;
+    }
+    let last = first;
+    while (last.number < doc.lines && isRow(doc.line(last.number + 1).text)) last = doc.line(last.number + 1);
+    const inside = sel.from <= last.to && sel.to >= first.from;
+    if (!inside && last.number > first.number) b.add(first.from, last.to, Decoration.replace({ widget: new TableWidget(doc.sliceString(first.from, last.to), first.from), block: true }));
+    n = last.number + 1;
+  }
+  return b.finish();
+}
+
+/** 표를 칸으로 보여 주기 (두 줄 이상 이어진 | 줄) */
+export const tableView = StateField.define<DecorationSet>({
+  create: (s) => tableDecos(s),
+  update(v, tr) {
+    return tr.docChanged || tr.selection ? tableDecos(tr.state) : v;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+/** ↑·↓로 표에 들어가기 (칸 그림은 한 덩어리라 그냥 두면 건너뜀) */
+export const tableArrows: Extension = Prec.high(keymap.of([
+  { key: 'ArrowUp', run: (v) => enterTable(v, -1) },
+  { key: 'ArrowDown', run: (v) => enterTable(v, 1) },
+]));
+
+function enterTable(view: EditorView, dir: 1 | -1): boolean {
+  const { state } = view;
+  const sel = state.selection.main;
+  if (!sel.empty) return false;
+  const line = state.doc.lineAt(sel.head);
+  if (isRow(line.text)) return false;
+  const n = line.number + dir;
+  if (n < 1 || n > state.doc.lines) return false;
+  const target = state.doc.line(n);
+  if (!isRow(target.text)) return false;
+  const col = Math.min(sel.head - line.from, target.length);
+  view.dispatch({ selection: { anchor: target.from + col }, scrollIntoView: true });
+  return true;
+}
+
+/** 새 표 틀 */
+export const TABLE_TEMPLATE = '| 제목 | 제목 |\n|---|---|\n| 내용 | 내용 |\n';
 
 // ---------- 집중 기능 ----------
 export type Highlight = 'off' | 'line' | 'sentence' | 'paragraph';

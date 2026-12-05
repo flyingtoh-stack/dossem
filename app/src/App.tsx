@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { api, inTauri, isTextFile, FAVORITES_FILTER, RECENT_FILTER, SHEET_LINK, type Extras, type ProjectStats, type Filter, type FilterRule, type Goal, type GoalView, type LibraryTree, type SheetRow, type TreeNode, type ProjectView, type UpdateInfo } from './api';
 import { Editor, type EditorHandle, type EditorPrefs } from './Editor';
 import { Palette, MARKUPS } from './Palette';
-import type { Line, Stats } from './markup';
+import { rowCells, TABLE_TEMPLATE, type Line, type Stats } from './markup';
 import { DialogHost, ask, confirmAsk } from './Dialog';
 import { AttachBox, BacklinksBox, BookmarksBox, CreatedEdit, HistoryChart, NotesBox } from './Extras';
 
@@ -64,7 +64,6 @@ function loadPrefs(): Prefs {
 const TODO_STAGE: Record<string, string> = {
   '쓰기 도구(AI)': 'M7 교정·AI',
   발행: 'M7 발행 (WordPress·Ghost·Micro.blog)',
-  표: 'M5 표 편집기',
   'iCloud 동기화': 'M8 동기화·iPad',
 };
 
@@ -657,6 +656,14 @@ export function App() {
       footnotes: pickK('footnote'),
       notes: [...pickK('comment'), ...pickK('annotation'), ...pickK('mark'), ...pickK('delete')],
       commentBlocks: lines.filter((l) => l.k.t === 'commentBlock').map((l) => ({ at: l.cs, text: docText.slice(l.cs, l.e), extra: '' })),
+      tables: lines
+        .filter((l, i) => l.k.t === 'tableRow' && lines[i - 1]?.k.t !== 'tableRow' && lines[i - 1]?.k.t !== 'tableSep')
+        .map((l) => {
+          let rows = 0;
+          for (let k = lines.indexOf(l); k < lines.length && (lines[k].k.t === 'tableRow' || lines[k].k.t === 'tableSep'); k++) if (lines[k].k.t === 'tableRow') rows++;
+          const head = rowCells(docText.slice(l.s, l.e));
+          return { at: l.s, text: head.join(' · ').replace(/[*_:|+`]/g, '') || '표', extra: `${head.length}칸 × ${rows}줄` };
+        }),
     };
   }, [lines, docText]);
 
@@ -1241,9 +1248,12 @@ export function App() {
                     <BookmarksBox path={current.path} x={extras} setX={setExtras} line={() => editor.current?.currentLine() ?? ''} text={() => editor.current?.text() ?? docText} onGo={(a) => editor.current?.goto(a)} />
                   </DashSection>
                 )}
-                <Todo name="표" onTodo={todo}>
-                  <div className="dsec-title">표</div>
-                </Todo>
+                <DashSection title="표">
+                  <ItemList items={items.tables} onGo={(a) => editor.current?.goto(a)} empty="표 없음" />
+                  <button className="link" onClick={() => editor.current?.insert(TABLE_TEMPLATE)}>
+                    ＋ 표 넣기
+                  </button>
+                </DashSection>
               </>
             )}
             {(dashTab === 'media' || (dashTab === 'overview' && prefs.dashParts.media && items.images.length > 0)) && (
