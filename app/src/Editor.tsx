@@ -18,6 +18,9 @@ export interface EditorHandle {
   goto(pos: number): void;
   focus(): void;
   flush(): Promise<void>;
+  /** 커서가 있는 줄 글 */
+  currentLine(): string;
+  text(): string;
 }
 
 interface Props {
@@ -34,6 +37,8 @@ interface Props {
   onSelection?(has: boolean): void;
   /** 글자를 쳤을 때 (도구 막대 숨기기) */
   onTyping?(): void;
+  /** 붙여 넣은 그림 저장 → 본문에 넣을 경로 (못 하면 null) */
+  onPasteImage?(file: File): Promise<string | null>;
   handle: Ref<EditorHandle>;
 }
 
@@ -55,7 +60,7 @@ function continueList(view: EditorView): boolean {
   return true;
 }
 
-export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc, onOpenUrl, onSelection, onTyping, handle }: Props) {
+export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc, onOpenUrl, onSelection, onTyping, onPasteImage, handle }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const prefsRef = useRef(prefs);
@@ -68,8 +73,8 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
   statsRef.current = onStats;
   const cursorRef = useRef(onCursor);
   cursorRef.current = onCursor;
-  const extra = useRef({ imageSrc, onOpenUrl, onSelection, onTyping });
-  extra.current = { imageSrc, onOpenUrl, onSelection, onTyping };
+  const extra = useRef({ imageSrc, onOpenUrl, onSelection, onTyping, onPasteImage });
+  extra.current = { imageSrc, onOpenUrl, onSelection, onTyping, onPasteImage };
 
   const flush = async () => {
     const v = view.current;
@@ -110,6 +115,28 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
         keymap.of([{ key: 'Enter', run: continueList }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         liveMarkup((s, l, t) => statsRef.current(s, l, t), { image: (raw) => extra.current.imageSrc?.(raw) ?? null }),
         linkClick((u) => extra.current.onOpenUrl?.(u)),
+        EditorView.domEventHandlers({
+          // 그림 붙여 넣기 → 시트 그림 폴더에 저장하고 ![](경로) 넣기
+          paste(e, v) {
+            const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+            const save = extra.current.onPasteImage;
+            if (!files.length || !save) return false;
+            e.preventDefault();
+            const at = v.state.selection.main.from;
+            void (async () => {
+              let ins = '';
+              for (const f of files) {
+                const ref = await save(f);
+                if (ref) ins += `![](${ref})\n`;
+              }
+              if (ins && view.current === v) {
+                const pos = Math.min(at, v.state.doc.length);
+                v.dispatch({ changes: { from: pos, insert: ins }, selection: { anchor: pos + ins.length } });
+              }
+            })();
+            return true;
+          },
+        }),
         focusComp.current.of(focusExt()),
         EditorView.contentAttributes.of({ spellcheck: 'true', lang: 'ko', autocorrect: 'on' }),
         EditorView.updateListener.of((u) => {
@@ -175,6 +202,11 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
     },
     focus: () => view.current?.focus(),
     flush,
+    currentLine() {
+      const v = view.current;
+      return v ? v.state.doc.lineAt(v.state.selection.main.head).text : '';
+    },
+    text: () => view.current?.state.doc.toString() ?? '',
   }));
 
   // 글 아래 빈 곳을 눌러도 바로 쓸 수 있게: 끝에 커서를 두고 초점

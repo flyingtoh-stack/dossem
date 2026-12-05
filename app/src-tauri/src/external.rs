@@ -166,15 +166,18 @@ impl AppState {
             .trim_start_matches('\u{feff}')
             .replace("\r\n", "\n");
         let meta = std::fs::metadata(p).map_err(e)?;
+        let extra = self.ext_meta(path);
         let info = SheetInfo {
             id: path.to_string(),
-            created: ts(meta.created()),
+            created: extra.created.unwrap_or_else(|| ts(meta.created())),
             modified: ts(meta.modified()),
             order: String::new(),
             keywords: vec![],
             material: false,
             favorite: false,
             goal: None,
+            notes: extra.notes,
+            bookmarks: extra.bookmarks,
         };
         Ok(SheetDoc {
             path: path.into(),

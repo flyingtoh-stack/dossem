@@ -65,6 +65,42 @@ export interface GoalView {
   dailyLeft: number | null;
 }
 
+export interface Note {
+  id: string;
+  text: string;
+  created: string;
+}
+export interface Bookmark {
+  id: string;
+  label: string;
+  anchor: string;
+}
+export interface Attachment {
+  name: string;
+  path: string;
+  size: number;
+  image: boolean;
+}
+export interface Extras {
+  notes: Note[];
+  bookmarks: Bookmark[];
+  attachments: Attachment[];
+}
+export interface ProjectStats {
+  sheets: number;
+  chars: number;
+  charsNoSpace: number;
+  words: number;
+  manuscriptPages: number;
+  readingSeconds: number;
+  goal: GoalView | null;
+}
+export interface DayCount {
+  date: string;
+  count: number;
+}
+export const SHEET_LINK = 'geulbang://sheet/';
+
 export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 export interface Api {
@@ -106,6 +142,25 @@ export interface Api {
   runFilter(id: string): Promise<SheetRow[]>;
   openUrl(url: string): Promise<void>;
   fileSrc(path: string): string;
+  // 노트·책갈피·첨부·그림·링크
+  sheetExtras(path: string): Promise<Extras>;
+  addNote(path: string, text: string): Promise<Extras>;
+  updateNote(path: string, id: string, text: string): Promise<Extras>;
+  deleteNote(path: string, id: string): Promise<Extras>;
+  addBookmark(path: string, label: string, anchor: string): Promise<Extras>;
+  deleteBookmark(path: string, id: string): Promise<Extras>;
+  setCreated(path: string, when: string): Promise<void>;
+  attachFiles(path: string, files: string[]): Promise<Extras>;
+  detachFile(path: string, name: string): Promise<Extras>;
+  pickAnyFiles(): Promise<string[]>;
+  saveImage(path: string, name: string, data: Blob): Promise<string>;
+  copyImage(path: string, src: string): Promise<string>;
+  backlinks(path: string): Promise<Found[]>;
+  resolveLink(from: string, url: string): Promise<string | null>;
+  projectStats(project: string): Promise<ProjectStats>;
+  setProjectGoal(project: string, goal: Goal | null): Promise<ProjectStats>;
+  writingHistory(days: number): Promise<DayCount[]>;
+  openPath(path: string): Promise<void>;
   // 업데이트
   appVersion(): Promise<string>;
   checkUpdate(): Promise<UpdateInfo>;
@@ -141,6 +196,14 @@ export interface UpdateInfo {
 }
 
 export const isTextFile = (p: string) => /\.(md|markdown|txt|text)$/i.test(p);
+
+/** 그림 바이트 → base64 (큰 그림도 끊어서) */
+async function toBase64(b: Blob): Promise<string> {
+  const bytes = new Uint8Array(await b.arrayBuffer());
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
 
 const tauriApi: Api = {
   libraryTree: () => invoke('library_tree'),
@@ -196,6 +259,28 @@ const tauriApi: Api = {
     await openUrl(url);
   },
   fileSrc: (path) => convertFileSrc(path),
+  sheetExtras: (path) => invoke('sheet_extras', { path }),
+  addNote: (path, text) => invoke('add_note', { path, text }),
+  updateNote: (path, id, text) => invoke('update_note', { path, id, text }),
+  deleteNote: (path, id) => invoke('delete_note', { path, id }),
+  addBookmark: (path, label, anchor) => invoke('add_bookmark', { path, label, anchor }),
+  deleteBookmark: (path, id) => invoke('delete_bookmark', { path, id }),
+  setCreated: (path, when) => invoke('set_created', { path, when }),
+  attachFiles: (path, files) => invoke('attach_files', { path, files }),
+  detachFile: (path, name) => invoke('detach_file', { path, name }),
+  pickAnyFiles: async () => {
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const r = await open({ multiple: true, title: '붙일 파일 고르기' });
+    return Array.isArray(r) ? r : typeof r === 'string' ? [r] : [];
+  },
+  saveImage: async (path, name, data) => invoke('save_image', { path, name, data: await toBase64(data) }),
+  copyImage: (path, src) => invoke('copy_image', { path, src }),
+  backlinks: (path) => invoke('backlinks', { path }),
+  resolveLink: (from, url) => invoke('resolve_link', { from, url }),
+  projectStats: (project) => invoke('project_stats', { project }),
+  setProjectGoal: (project, goal) => invoke('set_project_goal', { project, goal }),
+  writingHistory: (days) => invoke('writing_history', { days }),
+  openPath: (path) => invoke('open_path', { path }),
   appVersion: () => invoke('app_version'),
   checkUpdate: () => invoke('check_update'),
   installUpdate: (assetUrl, shaUrl) => invoke('install_update', { assetUrl, shaUrl }),
@@ -209,6 +294,11 @@ function memoryApi(): Api {
   const sheets = new Map<string, Sheet>();
   const goals = new Map<string, Goal | null>();
   const filters = new Map<string, Filter>();
+  const extras = new Map<string, Extras>();
+  const ex = (p: string) => {
+    if (!extras.has(p)) extras.set(p, { notes: [], bookmarks: [], attachments: [] });
+    return extras.get(p)!;
+  };
   const tree: LibraryTree = {
     root: '/lib',
     inbox: '/lib/notes/inbox',
@@ -243,7 +333,7 @@ function memoryApi(): Api {
       if (c) return c;
     }
   };
-  return {
+  const memo: Api = {
     libraryTree: async () => structuredClone(tree),
     listSheets: async (dir, deep) => [...sheets.values()].filter((s) => (deep ? s.group.startsWith(dir) : s.group === dir)).sort((a, b) => a.order - b.order).map(row),
     loadSheet: async (p) => {
@@ -338,6 +428,39 @@ function memoryApi(): Api {
         .map(row),
     openUrl: async (u) => void window.open(u, '_blank'),
     fileSrc: (p) => p,
+    sheetExtras: async (p) => ex(p),
+    addNote: async (p, text) => (ex(p).notes.push({ id: `n${++n}`, text, created: now() }), ex(p)),
+    updateNote: async (p, id, text) => (ex(p).notes.forEach((x) => x.id === id && (x.text = text)), ex(p)),
+    deleteNote: async (p, id) => ((ex(p).notes = ex(p).notes.filter((x) => x.id !== id)), ex(p)),
+    addBookmark: async (p, label, anchor) => (ex(p).bookmarks.some((b) => b.anchor === anchor) || ex(p).bookmarks.push({ id: `b${++n}`, label, anchor }), ex(p)),
+    deleteBookmark: async (p, id) => ((ex(p).bookmarks = ex(p).bookmarks.filter((x) => x.id !== id)), ex(p)),
+    setCreated: async (p, when) => void (get(p).created = when.length === 10 ? `${when}T00:00:00Z` : when),
+    attachFiles: async (p) => ex(p),
+    detachFile: async (p) => ex(p),
+    pickAnyFiles: async () => [],
+    saveImage: async (_p, name, data) => URL.createObjectURL(data) || name,
+    copyImage: async (_p, src) => src,
+    backlinks: async (p) => {
+      const me = sheets.get(p);
+      return me ? [...sheets.values()].filter((s) => s.path !== p && s.text.includes(`geulbang://sheet/${me.id}`)).map(row).map((r) => ({ path: r.path, title: r.title, snippet: r.preview, score: 0 })) : [];
+    },
+    resolveLink: async (_f, url) => [...sheets.values()].find((s) => url === `geulbang://sheet/${s.id}`)?.path ?? null,
+    projectStats: async (proj) => {
+      const ts = [...sheets.values()].filter((s) => s.group.startsWith(`${proj}/main`) && !s.material).map((s) => s.text);
+      const chars = ts.reduce((a, t) => a + [...t].length, 0);
+      const g = goals.get(proj) ?? null;
+      return { sheets: ts.length, chars, charsNoSpace: chars, words: ts.join(' ').split(/\s+/).filter(Boolean).length, manuscriptPages: Math.ceil(chars / 200), readingSeconds: Math.round((chars / 500) * 60), goal: g ? { goal: g, current: chars, target: g.target, ratio: chars / g.target, state: chars >= g.target ? 'met' : 'below', dailyLeft: null } : null };
+    },
+    setProjectGoal: async (proj, g) => {
+      goals.set(proj, g);
+      return memo.projectStats(proj);
+    },
+    writingHistory: async (days) =>
+      Array.from({ length: days }, (_, i) => {
+        const d = new Date(Date.now() - (days - 1 - i) * 86400000);
+        return { date: d.toISOString().slice(0, 10), count: i === days - 1 ? 0 : Math.round(Math.abs(Math.sin(i)) * 800) };
+      }),
+    openPath: async () => {},
     appVersion: async () => '미리보기',
     checkUpdate: async () => ({ current: '미리보기', latest: null, available: false, notes: '', assetUrl: null, shaUrl: null }),
     installUpdate: async () => {},
@@ -348,6 +471,7 @@ function memoryApi(): Api {
       return row(first);
     },
   };
+  return memo;
 }
 
 export const api: Api = inTauri ? tauriApi : memoryApi();

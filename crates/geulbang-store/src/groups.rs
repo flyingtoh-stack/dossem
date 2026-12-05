@@ -153,6 +153,8 @@ mod tests {
             material: false,
             favorite: false,
             goal: None,
+            notes: vec![],
+            bookmarks: vec![],
         }
     }
 

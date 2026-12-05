@@ -268,7 +268,7 @@ export function fixedScroll(get: () => Fixed): Extension {
   });
 }
 
-/** ⌘(Ctrl)+클릭으로 링크 열기 — [글](주소) 또는 맨 주소 */
+/** ⌘(Ctrl)+클릭으로 링크 열기 — [글](주소) 또는 맨 주소. 글방 안 링크(시트·.md)도 넘긴다 */
 export function linkClick(onOpen: (url: string) => void): Extension {
   return EditorView.domEventHandlers({
     mousedown(e, view) {
@@ -281,7 +281,7 @@ export function linkClick(onOpen: (url: string) => void): Extension {
       for (let m = re.exec(line.text); m; m = re.exec(line.text)) {
         if (off >= m.index && off <= m.index + m[0].length) {
           const url = m[1] ?? m[2];
-          if (/^https?:|^mailto:/.test(url)) {
+          if (url) {
             e.preventDefault();
             onOpen(url);
             return true;

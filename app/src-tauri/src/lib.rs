@@ -1,6 +1,7 @@
 //! 글방 v2 — Tauri 껍데기. 명령은 `ops`의 함수를 부르기만 한다.
 
 pub mod external;
+pub mod extras;
 pub mod filters;
 pub mod ops;
 pub mod updater;
@@ -164,6 +165,90 @@ fn run_filter(st: State<AppState>, id: String) -> R<Vec<SheetRow>> {
     st.run_filter(&id)
 }
 #[tauri::command]
+fn sheet_extras(st: State<AppState>, path: String) -> R<extras::Extras> {
+    st.extras(&path)
+}
+#[tauri::command]
+fn add_note(st: State<AppState>, path: String, text: String) -> R<extras::Extras> {
+    st.add_note(&path, &text)
+}
+#[tauri::command]
+fn update_note(st: State<AppState>, path: String, id: String, text: String) -> R<extras::Extras> {
+    st.update_note(&path, &id, &text)
+}
+#[tauri::command]
+fn delete_note(st: State<AppState>, path: String, id: String) -> R<extras::Extras> {
+    st.delete_note(&path, &id)
+}
+#[tauri::command]
+fn add_bookmark(
+    st: State<AppState>,
+    path: String,
+    label: String,
+    anchor: String,
+) -> R<extras::Extras> {
+    st.add_bookmark(&path, &label, &anchor)
+}
+#[tauri::command]
+fn delete_bookmark(st: State<AppState>, path: String, id: String) -> R<extras::Extras> {
+    st.delete_bookmark(&path, &id)
+}
+#[tauri::command]
+fn set_created(st: State<AppState>, path: String, when: String) -> R<()> {
+    st.set_created(&path, &when)
+}
+#[tauri::command]
+fn attach_files(st: State<AppState>, path: String, files: Vec<String>) -> R<extras::Extras> {
+    st.attach(&path, &files)
+}
+#[tauri::command]
+fn detach_file(st: State<AppState>, path: String, name: String) -> R<extras::Extras> {
+    st.detach(&path, &name)
+}
+#[tauri::command]
+fn save_image(st: State<AppState>, path: String, name: String, data: String) -> R<String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.as_bytes())
+        .map_err(|x| x.to_string())?;
+    st.save_image(&path, &name, &bytes)
+}
+#[tauri::command]
+fn copy_image(st: State<AppState>, path: String, src: String) -> R<String> {
+    st.copy_image(&path, &src)
+}
+#[tauri::command]
+fn backlinks(st: State<AppState>, path: String) -> R<Vec<ops::Found>> {
+    st.backlinks(&path)
+}
+#[tauri::command]
+fn resolve_link(st: State<AppState>, from: String, url: String) -> R<Option<String>> {
+    st.resolve_link(&from, &url)
+}
+#[tauri::command]
+fn project_stats(st: State<AppState>, project: String) -> R<extras::ProjectStats> {
+    st.project_stats(&project)
+}
+#[tauri::command]
+fn set_project_goal(
+    st: State<AppState>,
+    project: String,
+    goal: Option<geulbang_core::Goal>,
+) -> R<extras::ProjectStats> {
+    st.set_project_goal(&project, goal)
+}
+#[tauri::command]
+fn writing_history(st: State<AppState>, days: u32) -> R<Vec<extras::DayCount>> {
+    st.writing_history(days)
+}
+#[tauri::command]
+fn open_path(app: tauri::AppHandle, path: String) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_path(path, None::<&str>)
+        .map_err(|x| x.to_string())
+}
+#[tauri::command]
 fn new_folder(st: State<AppState>, parent: String, name: String) -> R<String> {
     st.new_folder(&parent, &name)
 }
@@ -264,7 +349,24 @@ pub fn run() {
             save_filter,
             delete_filter,
             run_filter,
-            new_folder
+            new_folder,
+            sheet_extras,
+            add_note,
+            update_note,
+            delete_note,
+            add_bookmark,
+            delete_bookmark,
+            set_created,
+            attach_files,
+            detach_file,
+            save_image,
+            copy_image,
+            backlinks,
+            resolve_link,
+            project_stats,
+            set_project_goal,
+            writing_history,
+            open_path
         ])
         .build(tauri::generate_context!())
         .expect("글방 v2를 시작하지 못했습니다");

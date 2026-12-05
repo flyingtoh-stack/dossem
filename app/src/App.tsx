@@ -1,10 +1,12 @@
 // 글방 v2 화면 — Ulysses와 같은 배치: 라이브러리 │ 시트 목록 │ 에디터 │ 대시보드.
 // 아직 동작하지 않는 기능은 보라색 점선(‘준비 중’)으로 보이고, 누르면 어느 단계에서 만들지 알려 준다.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, inTauri, isTextFile, FAVORITES_FILTER, RECENT_FILTER, type Filter, type FilterRule, type Goal, type GoalView, type LibraryTree, type SheetRow, type TreeNode, type ProjectView, type UpdateInfo } from './api';
+import { api, inTauri, isTextFile, FAVORITES_FILTER, RECENT_FILTER, SHEET_LINK, type Extras, type ProjectStats, type Filter, type FilterRule, type Goal, type GoalView, type LibraryTree, type SheetRow, type TreeNode, type ProjectView, type UpdateInfo } from './api';
 import { Editor, type EditorHandle, type EditorPrefs } from './Editor';
 import { Palette, MARKUPS } from './Palette';
 import type { Line, Stats } from './markup';
+import { DialogHost, ask, confirmAsk } from './Dialog';
+import { AttachBox, BacklinksBox, BookmarksBox, CreatedEdit, HistoryChart, NotesBox } from './Extras';
 
 type Panes = 3 | 2 | 1;
 type Place =
@@ -62,21 +64,13 @@ function loadPrefs(): Prefs {
 const TODO_STAGE: Record<string, string> = {
   '쓰기 도구(AI)': 'M7 교정·AI',
   발행: 'M7 발행 (WordPress·Ghost·Micro.blog)',
-  '프로젝트 통계': 'M4 대시보드',
   '프로젝트 메뉴': 'M3 정리',
-  '유입 링크': 'M4 대시보드',
-  책갈피: 'M4 대시보드',
   표: 'M5 표 편집기',
-  노트: 'M4 대시보드',
-  첨부파일: 'M4 대시보드',
-  '그림 붙이기': 'M4 대시보드',
-  '만든 날 고치기': 'M4 대시보드',
   'PDF 내보내기': 'M5 내보내기',
   'DOCX 내보내기': 'M5 내보내기',
   'ePub 내보내기': 'M5 내보내기',
   'iCloud 동기화': 'M8 동기화·iPad',
   템플릿: 'M3 정리',
-  '쓰기 기록 그래프': 'M4 대시보드',
 };
 
 function fmtDate(iso: string) {
@@ -128,6 +122,10 @@ export function App() {
   const [filterEdit, setFilterEdit] = useState<Filter | null>(null);
   const [hasSel, setHasSel] = useState(false);
   const [typing, setTyping] = useState(false);
+  const [extras, setExtras] = useState<Extras | null>(null);
+  const [docInfo, setDocInfo] = useState<{ id: string; created: string; modified: string } | null>(null);
+  const [projStats, setProjStats] = useState<ProjectStats | null>(null);
+  const [projPop, setProjPop] = useState<null | 'stats' | 'history'>(null);
   const back = useRef<string[]>([]);
   const fwd = useRef<string[]>([]);
   const editor = useRef<EditorHandle>(null);
@@ -208,6 +206,7 @@ export function App() {
       fwd.current = [];
     }
     setCurrent({ path: d.path, text: d.text });
+    setDocInfo({ id: d.info.id, created: d.info.created, modified: d.info.modified });
   };
 
   const goBack = () => {
@@ -262,13 +261,14 @@ export function App() {
       setRows((rs) => [r, ...rs]);
       if (current) back.current.push(current.path);
       setCurrent({ path: r.path, text: '' });
+      setDocInfo({ id: r.id, created: r.created, modified: r.modified });
     } catch (e) {
       say(String(e));
     }
   };
 
   const newGroup = async () => {
-    const name = window.prompt('새 그룹 이름');
+    const name = await ask('새 그룹 이름');
     if (!name?.trim() || !tree) return;
     await api.newGroup(project ? project.main : tree.notes, name);
     const t = await reloadTree();
@@ -276,7 +276,7 @@ export function App() {
   };
 
   const newProject = async () => {
-    const name = window.prompt('새 프로젝트 이름');
+    const name = await ask('새 프로젝트 이름');
     if (!name?.trim()) return;
     await api.newProject(name);
     await reloadTree();
@@ -309,14 +309,14 @@ export function App() {
   };
 
   const deleteFilter = async (id: string) => {
-    if (!window.confirm('이 필터를 지울까요? (시트는 그대로 남습니다)')) return;
+    if (!(await confirmAsk('이 필터를 지울까요? (시트는 그대로 남습니다)'))) return;
     await api.deleteFilter(id);
     await reloadTree();
     if (tree) pick({ kind: 'group', path: tree.inbox, name: '문서함' });
   };
 
   const newSubfolder = async (parent: string) => {
-    const name = window.prompt('새 폴더 이름');
+    const name = await ask('새 폴더 이름');
     if (!name?.trim()) return;
     try {
       await api.newFolder(parent, name);
@@ -327,7 +327,7 @@ export function App() {
   };
 
   const detachFolder = async (folder: string) => {
-    if (!window.confirm('사이드바에서 이 폴더를 뺄까요? (폴더와 파일은 그대로 남습니다)')) return;
+    if (!(await confirmAsk('사이드바에서 이 폴더를 뺄까요? (폴더와 파일은 그대로 남습니다)'))) return;
     await api.removeExternal(folder);
     await reloadTree();
     if (tree) pick({ kind: 'group', path: tree.inbox, name: '문서함' });
@@ -345,7 +345,7 @@ export function App() {
     if (!current) return;
     await editor.current?.flush();
     if (isTextFile(current.path)) {
-      if (!window.confirm('이 파일을 글방 휴지통으로 옮길까요?')) return;
+      if (!(await confirmAsk('이 파일을 글방 휴지통으로 옮길까요?'))) return;
       await api.trashFile(current.path);
     } else await api.trashSheet(current.path);
     setCurrent(null);
@@ -359,6 +359,121 @@ export function App() {
     const updated = await api.setFlags(current.path, { [k]: !(r?.[k] ?? false) });
     setRows((rs) => rs.map((x) => (x.path === updated.path ? updated : x)));
   };
+
+  // 시트 부속 (노트·책갈피·첨부) 읽기
+  useEffect(() => {
+    setExtras(null);
+    if (!current) return;
+    let live = true;
+    void api
+      .sheetExtras(current.path)
+      .then((x) => live && setExtras(x))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [current?.path]);
+
+  // 프로젝트 통계 (프로젝트를 열었을 때, 글이 저장될 때마다)
+  useEffect(() => {
+    if (!project) return setProjStats(null);
+    void api
+      .projectStats(project.path)
+      .then(setProjStats)
+      .catch(() => setProjStats(null));
+  }, [project, rows]);
+
+  /** 링크 열기: 글방 안 시트·.md면 여기서, 아니면 브라우저 */
+  const openLink = async (url: string) => {
+    try {
+      const inner = current ? await api.resolveLink(current.path, url) : null;
+      if (inner) return void (await open(inner));
+      if (url.startsWith(SHEET_LINK)) return say('링크한 시트를 찾을 수 없습니다 (지워졌거나 휴지통에 있음)');
+      if (/^(https?:|mailto:)/.test(url)) return void (await api.openUrl(url));
+      say(`열 수 없는 링크: ${url}`);
+    } catch (e) {
+      say(String(e));
+    }
+  };
+
+  /** 붙여 넣거나 끌어 온 그림 저장 */
+  const pasteImage = async (f: File): Promise<string | null> => {
+    if (!current) return null;
+    try {
+      const ext = (f.type.split('/')[1] ?? 'png').replace('jpeg', 'jpg').replace('svg+xml', 'svg');
+      const name = f.name && f.name !== 'image.png' ? f.name : `그림-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}.${ext}`;
+      return await api.saveImage(current.path, name, f);
+    } catch (e) {
+      say(`그림을 저장하지 못했습니다: ${e}`);
+      return null;
+    }
+  };
+
+  const insertImages = async () => {
+    if (!current) return;
+    const { open: pick } = await import('@tauri-apps/plugin-dialog').catch(() => ({ open: null }));
+    if (!pick) return say('미리보기에서는 그림 파일을 고를 수 없습니다');
+    const r = await pick({ multiple: true, title: '넣을 그림 고르기', filters: [{ name: '그림', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'heic'] }] });
+    const files = Array.isArray(r) ? r : typeof r === 'string' ? [r] : [];
+    let ins = '';
+    for (const f of files) ins += `![](${await api.copyImage(current.path, f)})\n`;
+    if (ins) editor.current?.insert(ins);
+  };
+
+  const copyLink = async () => {
+    if (!current) return;
+    const title = (docText.split('\n').find((l) => l.trim()) ?? '글').replace(/^#+\s*/, '').trim() || '글';
+    const url = isTextFile(current.path) ? encodeURI(current.path.split(/[/\\]/).pop() ?? '').replace(/\(/g, '%28').replace(/\)/g, '%29') : `${SHEET_LINK}${docInfo?.id ?? ''}`;
+    const md = `[${title}](${url})`;
+    try {
+      await navigator.clipboard.writeText(md);
+      say('링크를 복사했습니다 — 다른 글에 붙여 넣고 ⌘+클릭하면 이 글이 열립니다');
+    } catch {
+      await ask('이 링크를 복사해 쓰세요', md);
+    }
+  };
+
+  const setCreated = async (d: string) => {
+    if (!current) return;
+    try {
+      await api.setCreated(current.path, d);
+      const doc = await api.loadSheet(current.path);
+      setDocInfo({ id: doc.info.id, created: doc.info.created, modified: doc.info.modified });
+      await reloadRows();
+    } catch (e) {
+      say(String(e));
+    }
+  };
+
+  // 창에 파일을 끌어 놓기: 그림은 커서 자리에, .md는 그 자리에서 열기
+  const dropRef = useRef<(paths: string[]) => void>(() => {});
+  dropRef.current = (paths: string[]) => {
+    void (async () => {
+      const imgs = paths.filter((p) => /\.(png|jpe?g|gif|webp|svg|heic|bmp)$/i.test(p));
+      const texts = paths.filter((p) => isTextFile(p));
+      if (imgs.length && current) {
+        let ins = '';
+        for (const f of imgs) ins += `![](${await api.copyImage(current.path, f)})\n`;
+        editor.current?.insert(ins);
+      } else if (texts.length) await openExternalFile(texts[0]);
+      else if (paths.length && current) {
+        setExtras(await api.attachFiles(current.path, paths));
+        say('첨부파일로 붙였습니다 (대시보드 › 개요)');
+      }
+    })().catch((e) => say(String(e)));
+  };
+  useEffect(() => {
+    if (!inTauri) return;
+    let off: (() => void) | undefined;
+    void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) =>
+      getCurrentWebview()
+        .onDragDropEvent((e) => {
+          if (e.payload.type === 'drop') dropRef.current(e.payload.paths);
+        })
+        .then((f) => (off = f)),
+    );
+    return () => off?.();
+  }, []);
 
   const doExport = async (format: 'md' | 'txt' | 'html', scope: 'sheet' | 'group') => {
     await editor.current?.flush();
@@ -574,13 +689,14 @@ export function App() {
             <>
               <div className="proj-head">
                 <h1>{project.name}</h1>
-                <Todo name="프로젝트 통계" onTodo={todo}>
-                  <span className="proj-goal">◎ 프로젝트 목표</span>
-                </Todo>
+                <button className="proj-goal" title="프로젝트 통계·목표" onClick={() => setProjPop((x) => (x === 'stats' ? null : 'stats'))}>
+                  ◎ {projStats ? `${projStats.chars.toLocaleString()}자 · 원고지 ${projStats.manuscriptPages}매` : '프로젝트 통계'}
+                  {projStats?.goal && <span className="proj-ratio"> · {Math.round(projStats.goal.ratio * 100)}%</span>}
+                </button>
                 <div className="proj-tools">
-                  <Todo name="쓰기 기록 그래프" onTodo={todo}>
-                    <span>↗</span>
-                  </Todo>
+                  <button title="쓰기 기록" onClick={() => setProjPop((x) => (x === 'history' ? null : 'history'))}>
+                    ↗
+                  </button>
                   <button title="내보내기 (⇧⌘E)" onClick={() => setExportOpen(true)}>
                     <Ico name="share" />
                   </button>
@@ -589,6 +705,31 @@ export function App() {
                   </Todo>
                 </div>
               </div>
+              {projPop && (
+                <div className="proj-pop">
+                  {projPop === 'stats' && projStats && (
+                    <>
+                      <dl className="stats">
+                        <dt>시트</dt>
+                        <dd>{projStats.sheets}</dd>
+                        <dt>글자</dt>
+                        <dd>{projStats.chars.toLocaleString()}</dd>
+                        <dt>공백 뺀 글자</dt>
+                        <dd>{projStats.charsNoSpace.toLocaleString()}</dd>
+                        <dt>어절</dt>
+                        <dd>{projStats.words.toLocaleString()}</dd>
+                        <dt>원고지</dt>
+                        <dd>{projStats.manuscriptPages}매</dd>
+                        <dt>읽기 시간</dt>
+                        <dd>{mmss(projStats.readingSeconds)}</dd>
+                      </dl>
+                      <p className="hint small">본문 전체 (추가자료 시트는 빼고)</p>
+                      <GoalBox view={projStats.goal} onSet={async (g) => setProjStats(await api.setProjectGoal(project.path, g))} />
+                    </>
+                  )}
+                  {projPop === 'history' && <HistoryChart days={30} />}
+                </div>
+              )}
               <button className={`row${place?.path === project.main ? ' sel' : ''}`} onClick={() => pick({ kind: 'group', path: project.main, name: project.name, deep: true })}>
                 <Ico name="book" />
                 <span className="nm">본문 전체</span>
@@ -857,7 +998,8 @@ export function App() {
               }}
               onCursor={setCursor}
               imageSrc={imageSrc}
-              onOpenUrl={(u) => void api.openUrl(u).catch((e) => say(String(e)))}
+              onOpenUrl={(u) => void openLink(u)}
+              onPasteImage={pasteImage}
               onSelection={setHasSel}
               onTyping={() => setTyping(true)}
               handle={editor}
@@ -949,17 +1091,20 @@ export function App() {
                 )}
               </DashSection>
             )}
-            {dashTab === 'overview' && prefs.dashParts.dates && currentRow && (
+            {dashTab === 'progress' && (
+              <DashSection title="쓰기 기록">
+                <HistoryChart days={30} refresh={stats?.chars ?? 0} />
+              </DashSection>
+            )}
+            {dashTab === 'overview' && prefs.dashParts.dates && docInfo && (
               <DashSection title="날짜">
                 <dl className="stats">
                   <dt>만든 날</dt>
                   <dd>
-                    <Todo name="만든 날 고치기" onTodo={todo}>
-                      <span>{fmtDate(currentRow.created)}</span>
-                    </Todo>
+                    <CreatedEdit value={docInfo.created} onSet={setCreated} />
                   </dd>
                   <dt>고친 날</dt>
-                  <dd>{fmtDate(currentRow.modified)}</dd>
+                  <dd>{fmtDate(currentRow?.modified ?? docInfo.modified)}</dd>
                 </dl>
               </DashSection>
             )}
@@ -992,9 +1137,11 @@ export function App() {
             )}
             {dashTab === 'outline' && (
               <>
-                <Todo name="책갈피" onTodo={todo}>
-                  <div className="dsec-title">책갈피</div>
-                </Todo>
+                {extras && (
+                  <DashSection title="책갈피">
+                    <BookmarksBox path={current.path} x={extras} setX={setExtras} line={() => editor.current?.currentLine() ?? ''} text={() => editor.current?.text() ?? docText} onGo={(a) => editor.current?.goto(a)} />
+                  </DashSection>
+                )}
                 <Todo name="표" onTodo={todo}>
                   <div className="dsec-title">표</div>
                 </Todo>
@@ -1003,9 +1150,10 @@ export function App() {
             {(dashTab === 'media' || (dashTab === 'overview' && prefs.dashParts.media && items.images.length > 0)) && (
               <DashSection title="미디어">
                 <ItemList items={items.images.map((i) => ({ ...i, text: `${i.text || '그림'}` }))} onGo={(a) => editor.current?.goto(a)} empty="본문에 그림이 없습니다" />
-                <Todo name="그림 붙이기" onTodo={todo}>
-                  <span className="link">＋ 참고 그림 붙이기</span>
-                </Todo>
+                <button className="link" onClick={() => void insertImages()}>
+                  ＋ 본문에 그림 넣기
+                </button>
+                <p className="hint small">그림을 복사해 본문에 붙여 넣거나(⌘V) 창에 끌어 놓아도 됩니다</p>
               </DashSection>
             )}
             {(dashTab === 'notes' || (dashTab === 'overview' && prefs.dashParts.annotations && items.notes.length > 0)) && (
@@ -1013,19 +1161,24 @@ export function App() {
                 <ItemList items={[...items.notes, ...items.commentBlocks].sort((a, b) => a.at - b.at)} onGo={(a) => editor.current?.goto(a)} empty="코멘트(++)·주석·표시 글이 없습니다" />
               </DashSection>
             )}
-            {dashTab === 'notes' && (
-              <Todo name="노트" onTodo={todo}>
-                <div className="dsec-title">노트 붙이기</div>
-              </Todo>
+            {(dashTab === 'notes' || (dashTab === 'overview' && !!extras?.notes.length)) && extras && (
+              <DashSection title="노트">
+                <NotesBox path={current.path} x={extras} setX={setExtras} />
+              </DashSection>
             )}
             {dashTab === 'overview' && (
               <>
-                <Todo name="유입 링크" onTodo={todo}>
-                  <div className="dsec-title">유입 링크</div>
-                </Todo>
-                <Todo name="첨부파일" onTodo={todo}>
-                  <div className="dsec-title">첨부파일</div>
-                </Todo>
+                <DashSection title="유입 링크">
+                  <BacklinksBox path={current.path} onOpen={(p) => void open(p)} />
+                  <button className="link" onClick={() => void copyLink()}>
+                    이 글 링크 복사
+                  </button>
+                </DashSection>
+                {extras && (
+                  <DashSection title="첨부파일">
+                    <AttachBox path={current.path} x={extras} setX={setExtras} say={say} />
+                  </DashSection>
+                )}
               </>
             )}
             {!isFile && (
@@ -1230,6 +1383,7 @@ export function App() {
 
       {filterEdit && <FilterEditor value={filterEdit} onSave={(f) => void saveFilter(f)} onClose={() => setFilterEdit(null)} />}
 
+      <DialogHost />
       {toast && <div className="toast">{toast}</div>}
       {errors.length > 0 && (
         <div className="errors" role="alert">
