@@ -1,0 +1,10 @@
+[package]
+name = "geulbang-search"
+description = "글방 v2 라이브러리 검색: 2글자 조각(한글)·단어(영문) 색인, 조각 미리보기"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { workspace = true }
