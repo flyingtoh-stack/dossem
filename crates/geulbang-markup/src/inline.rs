@@ -45,10 +45,14 @@ pub struct Inline {
     pub extra: Option<(usize, usize)>,
 }
 
-const PAIRS: [(&str, InlineKind); 6] = [
+/// 글방 표시 + 흔히 쓰는 다른 표시(__굵게__, ==하이라이트==, ~~지움~~)도 알아본다
+const PAIRS: [(&str, InlineKind); 9] = [
     ("**", InlineKind::Strong),
+    ("__", InlineKind::Strong),
     ("::", InlineKind::Mark),
+    ("==", InlineKind::Mark),
     ("||", InlineKind::Delete),
+    ("~~", InlineKind::Delete),
     ("++", InlineKind::Comment),
     ("''", InlineKind::Raw),
     ("`", InlineKind::Code),
@@ -110,18 +114,38 @@ fn at(line: &str, i: usize) -> Option<Inline> {
     }
     for (mark, kind) in PAIRS {
         if rest.starts_with(mark) {
+            if mark == "__" {
+                // 낱말 속 밑줄 두 개(snake__case)는 굵게가 아님
+                let prev_alnum = line[..i].chars().last().is_some_and(char::is_alphanumeric);
+                let found = pair(line, i, mark, kind).filter(|f| {
+                    !prev_alnum
+                        && !line[f.end..]
+                            .chars()
+                            .next()
+                            .is_some_and(char::is_alphanumeric)
+                });
+                if found.is_some() {
+                    return found;
+                }
+                continue;
+            }
             return pair(line, i, mark, kind);
         }
     }
-    // `_기울임_`: 단어 속 밑줄(snake_case)은 제외
-    if rest.starts_with('_') && !rest.starts_with("__") {
-        let prev_alnum = line[..i].chars().last().is_some_and(char::is_alphanumeric);
+    // `_기울임_`·`*기울임*`: 단어 속 밑줄·별표(snake_case, 2*3)는 제외
+    let single = if rest.starts_with('_') && !rest.starts_with("__") {
+        Some("_")
+    } else if rest.starts_with('*') && !rest.starts_with("**") {
+        Some("*")
+    } else {
+        None
+    };
+    if let Some(mark) = single {
+        let word = |c: char| c.is_alphanumeric() || c == '_' || c == '*';
+        let prev_alnum = line[..i].chars().last().is_some_and(word);
         if !prev_alnum {
-            let found = pair(line, i, "_", InlineKind::Emphasis)?;
-            let next_alnum = line[found.end..]
-                .chars()
-                .next()
-                .is_some_and(char::is_alphanumeric);
+            let found = pair(line, i, mark, InlineKind::Emphasis)?;
+            let next_alnum = line[found.end..].chars().next().is_some_and(word);
             if !next_alnum {
                 return Some(found);
             }
@@ -201,6 +225,21 @@ mod tests {
             .into_iter()
             .map(|m| (m.kind, &line[m.text_start..m.text_end]))
             .collect()
+    }
+
+    #[test]
+    fn other_marks() {
+        assert_eq!(
+            found("__굵게__ *기울임* ==표시== ~~지움~~"),
+            vec![
+                (InlineKind::Strong, "굵게"),
+                (InlineKind::Emphasis, "기울임"),
+                (InlineKind::Mark, "표시"),
+                (InlineKind::Delete, "지움"),
+            ]
+        );
+        // 곱셈·변수 이름·빈칸 둘레는 아님
+        assert!(found("2*3*4 snake__case__x a == b").is_empty());
     }
 
     #[test]

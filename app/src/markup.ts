@@ -1,6 +1,7 @@
 // 에디터 실시간 마크업: Rust 해석기(WASM)가 준 결과로 꾸민다. 한글 조합 중에는 다시 해석하지 않는다.
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { Prec, RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
+import { MathWidget } from './rich';
 import init, { analyze, sentences, text_stats } from './wasm/geulbang_markup_wasm.js';
 
 export interface Stats {
@@ -127,6 +128,10 @@ function build(view: EditorView, lines: Line[], opts: MarkupOptions): Decoration
     const marks: [number, number, Decoration][] = [];
     for (const m of ln.i) {
       const near = inSel(m.s, m.e);
+      if (m.k === 'math' && !near && m.te > m.ts) {
+        marks.push([m.s, m.e, Decoration.replace({ widget: new MathWidget(doc.sliceString(m.ts, m.te), false) })]);
+        continue;
+      }
       if (m.k === 'footnote' && !near) {
         marks.push([m.s, m.e, Decoration.replace({ widget: new FootnoteWidget(doc.sliceString(m.ts, m.te)) })]);
         continue;

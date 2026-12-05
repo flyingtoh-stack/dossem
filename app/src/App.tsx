@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { DEFAULT_MARKS, type MarkSet } from "./rich";
 import { WritingTools, ProofPanel, AiKeySettings } from "./Writing";
 import { beginDrag, dragJustEnded, type DropResult } from "./drag";
 import {
@@ -118,6 +119,8 @@ const DEFAULT_PREFS: Prefs = {
   caret: 2,
   autoHideToolbar: true,
   imagePreview: true,
+  pasteMd: true,
+  marks: DEFAULT_MARKS,
 };
 const FONTS = {
   serif: "'Noto Serif KR', 'AppleMyungjo', 'Nanum Myeongjo', serif",
@@ -197,6 +200,8 @@ export function App() {
   const [settings, setSettings] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
+  /** 굵게·기울임·하이라이트·지움 표시 (설정 › 마크업) */
+  const mk: MarkSet = { ...DEFAULT_MARKS, ...prefs.marks };
   const [filter, setFilter] = useState("");
   const [filterOn, setFilterOn] = useState(false);
   const [toast, setToast] = useState("");
@@ -1420,8 +1425,8 @@ export function App() {
       else if (k === "f" && e.shiftKey) hit(() => setPalette("search"));
       else if (k === "9") hit(() => setPalette("markup"));
       else if (k === "e" && e.shiftKey) hit(() => setExportOpen(true));
-      else if (k === "b" && current) hit(() => editor.current?.wrap("**"));
-      else if (k === "i" && current) hit(() => editor.current?.wrap("_"));
+      else if (k === "b" && current) hit(() => editor.current?.wrap(mk.bold));
+      else if (k === "i" && current) hit(() => editor.current?.wrap(mk.italic));
       else if (k === "k" && current)
         hit(() => editor.current?.wrap("[", "](https://)"));
       else if (k === ",") hit(() => setSettings((s) => !s));
@@ -2443,13 +2448,13 @@ export function App() {
             <span className="tgroup">
               <button
                 title="굵게 (⌘B)"
-                onClick={() => editor.current?.wrap("**")}
+                onClick={() => editor.current?.wrap(mk.bold)}
               >
                 <b>B</b>
               </button>
               <button
                 title="기울임 (⌘I)"
-                onClick={() => editor.current?.wrap("_")}
+                onClick={() => editor.current?.wrap(mk.italic)}
               >
                 <i>I</i>
               </button>
@@ -2610,17 +2615,17 @@ export function App() {
               >
                 {(
                   [
-                    ["**", "**", <b key="b">B</b>, "굵게"],
-                    ["_", "_", <i key="i">I</i>, "기울임"],
+                    [mk.bold, mk.bold, <b key="b">B</b>, "굵게"],
+                    [mk.italic, mk.italic, <i key="i">I</i>, "기울임"],
                     [
-                      "::",
-                      "::",
+                      mk.mark,
+                      mk.mark,
                       <span key="m" className="mk">
                         표시
                       </span>,
                       "하이라이트",
                     ],
-                    ["||", "||", <s key="d">지움</s>, "지울 표시"],
+                    [mk.del, mk.del, <s key="d">지움</s>, "지울 표시"],
                     ["++", "++", "코멘트", "인라인 코멘트"],
                     ["`", "`", "코드", "코드"],
                     ["[", "](https://)", "링크", "링크 (⌘K)"],
@@ -3230,6 +3235,44 @@ export function App() {
                 }
               />{" "}
               본문 그림 미리보기
+            </label>
+            <h3>마크업</h3>
+            <div className="mk-grid">
+              {(
+                [
+                  ["bold", "굵게", ["**", "__"]],
+                  ["italic", "기울임", ["_", "*"]],
+                  ["mark", "하이라이트", ["::", "=="]],
+                  ["del", "지운 글", ["||", "~~"]],
+                ] as const
+              ).map(([key, label, opts]) => (
+                <label key={key}>
+                  {label}
+                  <select
+                    value={mk[key]}
+                    onChange={(e) =>
+                      setPrefs({ ...prefs, marks: { ...mk, [key]: e.target.value } })
+                    }
+                  >
+                    {opts.map((o) => (
+                      <option key={o} value={o}>
+                        {o}글{o}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+            <p className="hint small">
+              두 가지 표시 모두 알아봅니다. 고른 것은 B·I 단추·⌘B·⌘I·마크업 막대가 넣는 표시입니다. 수식은 $…$ · $$…$$, 코드 강조는 ```언어 (js·ts·python·rust·css·html·json·java·c·cpp·go).
+            </p>
+            <label>
+              <input
+                type="checkbox"
+                checked={prefs.pasteMd !== false}
+                onChange={(e) => setPrefs({ ...prefs, pasteMd: e.target.checked })}
+              />{" "}
+              서식 있는 글(웹·워드)을 붙여 넣으면 마크다운으로 바꾸기
             </label>
             <h3>집중</h3>
             <label>

@@ -1,5 +1,6 @@
 // 앱 두뇌(Rust) 부르기. Tauri 안이면 진짜 명령, 브라우저 미리보기면 메모리 흉내(시험·화면 확인용).
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { renderMathIn } from "./rich";
 
 export interface TreeNode {
   path: string;
@@ -437,6 +438,7 @@ const tauriApi: Api = {
   printHtml: async (html, style) => {
     setPrintStyle(await invoke<string>("print_css", { style: style ?? "" }));
     fillPrintRoot(html, (p) => convertFileSrc(p));
+    renderMathIn(document.getElementById("print-root")!);
     // 그림이 다 읽힌 뒤 인쇄
     await Promise.all(
       [...document.querySelectorAll<HTMLImageElement>("#print-root img")].map(
@@ -865,6 +867,7 @@ function memoryApi(): Api {
       `${scope}{font-family:${s.font === "sans" ? "sans-serif" : s.font === "mono" ? "monospace" : "serif"};font-size:${s.size}pt;line-height:${s.lineHeight};text-align:${s.justify ? "justify" : "left"}}${scope} p{margin:0 0 ${s.paraGap}em;text-indent:${s.indent}em}${scope} h1,${scope} h2{text-align:${s.centerHeadings ? "center" : "left"}}`,
     printHtml: async (html) => {
       fillPrintRoot(html, (p) => p);
+      renderMathIn(document.getElementById("print-root")!);
       window.print();
     },
     saveFileAs: async () => true,
