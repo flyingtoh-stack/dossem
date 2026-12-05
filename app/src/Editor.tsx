@@ -1,0 +1,160 @@
+// 에디터: CodeMirror 6 + 실시간 마크업(Rust WASM) + 집중 기능 + 자동 저장(한글 조합 중에는 미룸)
+import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
+import { EditorState, Compartment, type Extension } from '@codemirror/state';
+import { EditorView, keymap, drawSelection } from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { searchKeymap, search } from '@codemirror/search';
+import { liveMarkup, focusMode, fixedScroll, type Highlight, type Fixed, type Stats, type Line } from './markup';
+
+export interface EditorPrefs {
+  highlight: Highlight;
+  marker: boolean;
+  fixed: Fixed;
+}
+
+export interface EditorHandle {
+  wrap(before: string, after?: string): void;
+  insert(text: string): void;
+  goto(pos: number): void;
+  focus(): void;
+  flush(): Promise<void>;
+}
+
+interface Props {
+  path: string;
+  text: string;
+  prefs: EditorPrefs;
+  onSave(path: string, text: string): Promise<void>;
+  onStats(s: Stats | null, lines: Line[], text: string): void;
+  onCursor(pos: number): void;
+  handle: Ref<EditorHandle>;
+}
+
+/** 목록 이어 쓰기: 목록 줄에서 ⏎ 하면 같은 기호로 다음 줄, 빈 항목에서 ⏎ 하면 목록 끝 */
+function continueList(view: EditorView): boolean {
+  const { state } = view;
+  const sel = state.selection.main;
+  if (!sel.empty) return false;
+  const line = state.doc.lineAt(sel.head);
+  const m = /^(\s*)([-*+]|\d+\.)\s(.*)$/.exec(line.text);
+  if (!m) return false;
+  if (!m[3].trim()) {
+    view.dispatch({ changes: { from: line.from, to: line.to, insert: '' } });
+    return true;
+  }
+  const marker = /\d+\./.test(m[2]) ? `${parseInt(m[2], 10) + 1}.` : m[2];
+  const ins = `\n${m[1]}${marker} `;
+  view.dispatch({ changes: { from: sel.head, insert: ins }, selection: { anchor: sel.head + ins.length }, scrollIntoView: true });
+  return true;
+}
+
+export function Editor({ path, text, prefs, onSave, onStats, onCursor, handle }: Props) {
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const focusComp = useRef(new Compartment());
+  const pending = useRef<{ timer: number; path: string } | null>(null);
+  const saveRef = useRef(onSave);
+  saveRef.current = onSave;
+  const statsRef = useRef(onStats);
+  statsRef.current = onStats;
+  const cursorRef = useRef(onCursor);
+  cursorRef.current = onCursor;
+
+  const flush = async () => {
+    const v = view.current;
+    const p = pending.current;
+    if (!v || !p) return;
+    window.clearTimeout(p.timer);
+    pending.current = null;
+    await saveRef.current(p.path, v.state.doc.toString());
+  };
+
+  const schedule = (v: EditorView, forPath: string) => {
+    if (pending.current) window.clearTimeout(pending.current.timer);
+    const tick = () => {
+      // 한글 조합 중이면 끝날 때까지 미룬다
+      if (v.composing) {
+        pending.current = { timer: window.setTimeout(tick, 300), path: forPath };
+        return;
+      }
+      pending.current = null;
+      void saveRef.current(forPath, v.state.doc.toString());
+    };
+    pending.current = { timer: window.setTimeout(tick, 400), path: forPath };
+  };
+
+  const focusExt = (): Extension => [focusMode(() => prefsRef.current.highlight, () => prefsRef.current.marker), fixedScroll(() => prefsRef.current.fixed)];
+
+  // 시트가 바뀌면 새 상태로 (앞 시트는 먼저 저장)
+  useEffect(() => {
+    const el = host.current!;
+    const state = EditorState.create({
+      doc: text,
+      extensions: [
+        history(),
+        drawSelection(),
+        EditorView.lineWrapping,
+        search({ top: true }),
+        keymap.of([{ key: 'Enter', run: continueList }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+        liveMarkup((s, l, t) => statsRef.current(s, l, t)),
+        focusComp.current.of(focusExt()),
+        EditorView.contentAttributes.of({ spellcheck: 'true', lang: 'ko', autocorrect: 'on' }),
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged) schedule(u.view, path);
+          if (u.selectionSet || u.docChanged) cursorRef.current(u.state.selection.main.head);
+        }),
+      ],
+    });
+    const v = new EditorView({ state, parent: el });
+    view.current = v;
+    v.focus();
+    return () => {
+      // 떠나기 전에 남은 저장
+      const p = pending.current;
+      if (p) {
+        window.clearTimeout(p.timer);
+        pending.current = null;
+        void saveRef.current(p.path, v.state.doc.toString());
+      }
+      v.destroy();
+      view.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path]);
+
+  // 집중 설정이 바뀌면 다시 꾸미기
+  useEffect(() => {
+    view.current?.dispatch({ effects: focusComp.current.reconfigure(focusExt()) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefs.highlight, prefs.marker, prefs.fixed]);
+
+  useImperativeHandle(handle, () => ({
+    wrap(before, after = before) {
+      const v = view.current;
+      if (!v) return;
+      const sel = v.state.selection.main;
+      const inner = v.state.sliceDoc(sel.from, sel.to);
+      v.dispatch({ changes: { from: sel.from, to: sel.to, insert: before + inner + after }, selection: { anchor: sel.from + before.length, head: sel.from + before.length + inner.length } });
+      v.focus();
+    },
+    insert(t) {
+      const v = view.current;
+      if (!v) return;
+      const sel = v.state.selection.main;
+      v.dispatch({ changes: { from: sel.from, to: sel.to, insert: t }, selection: { anchor: sel.from + t.length } });
+      v.focus();
+    },
+    goto(pos) {
+      const v = view.current;
+      if (!v) return;
+      v.dispatch({ selection: { anchor: Math.min(pos, v.state.doc.length) }, scrollIntoView: true });
+      v.focus();
+    },
+    focus: () => view.current?.focus(),
+    flush,
+  }));
+
+  return <div className="editor-host" ref={host} />;
+}

@@ -1,0 +1,29 @@
+[package]
+name = "geulbang-app"
+description = "글방 v2 앱 (Tauri 껍데기)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "geulbang_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+geulbang-core = { path = "../../crates/geulbang-core" }
+geulbang-markup = { path = "../../crates/geulbang-markup" }
+geulbang-store = { path = "../../crates/geulbang-store" }
+geulbang-search = { path = "../../crates/geulbang-search" }
+geulbang-export = { path = "../../crates/geulbang-export" }
+geulbang-backup = { path = "../../crates/geulbang-backup" }
+
+[dev-dependencies]
+tempfile = "3"
