@@ -304,7 +304,27 @@ impl AppState {
             }
         }
         rows.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(rows.into_iter().map(|(_, r)| r).collect())
+        let mut rows: Vec<SheetRow> = rows.into_iter().map(|(_, r)| r).collect();
+        // 휴지통이면 지운 마크다운 파일도 함께 (trash/file-…/이름.md)
+        if dir == self.lib.root().join("trash") {
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                for en in rd.flatten() {
+                    let d = en.path();
+                    if !d.is_dir() || !en.file_name().to_string_lossy().starts_with("file-") {
+                        continue;
+                    }
+                    for f in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                        let fp = f.path();
+                        if crate::external::is_text_file(&fp) {
+                            if let Ok(doc) = self.load_file(&s(&fp)) {
+                                rows.push(self.row(&fp, doc.info, &doc.text));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(rows)
     }
 
     pub fn load(&self, path: &str) -> R<SheetDoc> {
@@ -433,16 +453,23 @@ impl AppState {
         Ok(s(&self.lib.create_project(&info).map_err(e)?))
     }
 
-    pub fn trash(&self, path: &str) -> R<()> {
+    /// 휴지통으로 — 돌려주는 값은 휴지통 안 자리 (되돌리기에 씀)
+    pub fn trash(&self, path: &str) -> R<String> {
         let dir = PathBuf::from(path);
         let (info, _) = self.lib.load_sheet(&dir).map_err(e)?;
-        self.lib.trash_sheet(&dir).map_err(e)?;
+        let to = self.lib.trash_sheet(&dir).map_err(e)?;
         self.index.lock().unwrap().remove(&info.id);
         self.paths.lock().unwrap().remove(&info.id);
-        Ok(())
+        Ok(s(&to))
     }
 
+    /// 휴지통에서 되살리기 (시트든 마크다운 파일이든)
     pub fn restore(&self, path: &str) -> R<String> {
+        if crate::external::is_text_file(Path::new(path)) {
+            let to = self.restore_file(path)?;
+            self.reindex()?;
+            return Ok(to);
+        }
         let to = self.lib.restore_sheet(Path::new(path)).map_err(e)?;
         self.reindex()?;
         Ok(s(&to))

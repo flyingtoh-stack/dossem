@@ -140,7 +140,8 @@ export interface Api {
   newSheet(group: string, text?: string): Promise<SheetRow>;
   newGroup(parent: string, name: string): Promise<string>;
   newProject(name: string): Promise<string>;
-  trashSheet(path: string): Promise<void>;
+  /** 휴지통으로 — 휴지통 안 자리를 돌려줌 (되돌리기에 씀) */
+  trashSheet(path: string): Promise<string>;
   restoreSheet(path: string): Promise<string>;
   moveSheet(path: string, group: string): Promise<string>;
   setFlags(path: string, f: { material?: boolean; favorite?: boolean; keywords?: string[] }): Promise<SheetRow>;
@@ -166,7 +167,7 @@ export interface Api {
   removeExternal(folder: string): Promise<void>;
   listFiles(dir: string, deep: boolean): Promise<SheetRow[]>;
   newFile(dir: string, text?: string): Promise<SheetRow>;
-  trashFile(path: string): Promise<void>;
+  trashFile(path: string): Promise<string>;
   openFile(path: string): Promise<string>;
   importToInbox(path: string): Promise<SheetRow>;
   pickFolder(): Promise<string | null>;
@@ -206,6 +207,7 @@ export interface Api {
   publish(req: PublishReq): Promise<{ url: string | null; images: number }>;
   openPreviousVersions(): Promise<void>;
   installedFonts(): Promise<{ label: string; family: string }[]>;
+  runningReadonly(): Promise<boolean>;
   // 프로젝트 메뉴·템플릿
   renameProject(project: string, name: string): Promise<void>;
   setProjectArchived(project: string, archived: boolean): Promise<void>;
@@ -378,6 +380,7 @@ const tauriApi: Api = {
   publish: (req) => invoke('publish_sheets', { req }),
   openPreviousVersions: () => invoke('open_previous_versions'),
   installedFonts: () => invoke('installed_fonts'),
+  runningReadonly: () => invoke('running_readonly'),
   renameProject: (project, name) => invoke('rename_project', { project, name }),
   setProjectArchived: (project, archived) => invoke('set_project_archived', { project, archived }),
   templates: (project) => invoke('templates', { project }),
@@ -469,6 +472,7 @@ function memoryApi(): Api {
     trashSheet: async (p) => {
       const s = get(p);
       s.group = tree.trash;
+      return p;
     },
     restoreSheet: async (p) => {
       get(p).group = tree.inbox;
@@ -531,7 +535,7 @@ function memoryApi(): Api {
     newFile: async () => {
       throw new Error('미리보기에서는 파일을 만들 수 없습니다');
     },
-    trashFile: async () => {},
+    trashFile: async (p) => p,
     openFile: async (p) => p,
     importToInbox: async () => row(add(tree.inbox, '')),
     pickFolder: async () => null,
@@ -598,6 +602,7 @@ function memoryApi(): Api {
       throw new Error('미리보기에서는 발행할 수 없습니다');
     },
     openPreviousVersions: async () => {},
+    runningReadonly: async () => false,
     installedFonts: async () => [
       { label: 'Georgia', family: 'Georgia' },
       { label: 'Times New Roman', family: 'Times New Roman' },

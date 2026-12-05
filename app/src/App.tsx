@@ -132,6 +132,12 @@ export function App() {
   const [tplMenu, setTplMenu] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [undo, setUndo] = useState<{ paths: string[]; label: string } | null>(null);
+  const undoTimer = useRef(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  // 목록에서 고른 시트는 열어도 초점을 목록에 둔다 (⌫로 지우기·↑↓로 옮기기)
+  const listFocusOpen = useRef(false);
   const [sysFonts, setSysFonts] = useState<{ label: string; family: string }[] | null>(null);
   useEffect(() => {
     if (settings && !sysFonts) void api.installedFonts().then(setSysFonts).catch(() => setSysFonts([]));
@@ -231,6 +237,9 @@ export function App() {
   useEffect(() => {
     void reloadTree().then((t) => setPlace({ kind: 'group', path: t.inbox, name: '문서함' }));
     void api.appVersion().then(setVersion);
+    void api.runningReadonly().then((ro) => {
+      if (ro) setNotice('지금 글방이 .dmg 안이나 맥의 임시 자리에서 실행 중이라 업데이트할 수 없습니다. 앱을 종료하고 Finder에서 「글방 v2」를 ‘응용 프로그램’ 폴더로 끌어 넣은 뒤 거기서 여세요. (업데이트 단추를 누르면 응용 프로그램 폴더에 새로 설치해 줍니다)');
+    });
     if (inTauri)
       void api
         .checkUpdate()
@@ -385,16 +394,81 @@ export function App() {
     return api.fileSrc(abs);
   };
 
-  const trashCurrent = async () => {
-    if (!current) return;
+  /** 휴지통으로 (여러 개 가능). 아래에 ‘되돌리기’ 알림 */
+  const deleteSheets = async (paths: string[]) => {
+    if (!paths.length || place?.kind === 'trash') return;
     await editor.current?.flush();
-    if (isTextFile(current.path)) {
-      if (!(await confirmAsk('이 파일을 글방 휴지통으로 옮길까요?'))) return;
-      await api.trashFile(current.path);
-    } else await api.trashSheet(current.path);
-    setCurrent(null);
+    const order = visibleRows.map((r) => r.path);
+    const lastIdx = Math.max(...paths.map((p) => order.indexOf(p)));
+    const next = order.slice(lastIdx + 1).find((p) => !paths.includes(p)) ?? [...order.slice(0, lastIdx)].reverse().find((p) => !paths.includes(p));
+    const done: string[] = [];
+    try {
+      for (const p of paths) done.push(isTextFile(p) ? await api.trashFile(p) : await api.trashSheet(p));
+    } catch (e) {
+      say(`지우지 못했습니다: ${e}`);
+    }
+    setPicked([]);
+    if (current && paths.includes(current.path)) {
+      if (next) {
+        listFocusOpen.current = true;
+        await open(next, true);
+      } else setCurrent(null);
+    }
     await reloadRows();
-    say('휴지통으로 옮겼습니다');
+    listRef.current?.focus();
+    if (done.length) {
+      setUndo({ paths: done, label: done.length > 1 ? `${done.length}개를 휴지통으로 옮겼습니다` : '휴지통으로 옮겼습니다' });
+      window.clearTimeout(undoTimer.current);
+      undoTimer.current = window.setTimeout(() => setUndo(null), 12000);
+    }
+  };
+
+  const undoDelete = async () => {
+    if (!undo) return;
+    const back: string[] = [];
+    for (const p of undo.paths) back.push(await api.restoreSheet(p).catch(() => ''));
+    setUndo(null);
+    await reloadRows();
+    const first = back.find(Boolean);
+    if (first) {
+      listFocusOpen.current = true;
+      await open(first, true);
+    }
+    listRef.current?.focus();
+    say('되살렸습니다');
+  };
+
+  const trashCurrent = async () => {
+    if (current) await deleteSheets([current.path]);
+  };
+
+  /** 목록 키보드: ⌫·Delete 지우기, ↑↓ 옮기기, ⏎ 쓰기로, 글자를 치면 쓰기로 */
+  const onListKey = (e: React.KeyboardEvent) => {
+    if (e.target !== e.currentTarget && (e.target as HTMLElement).closest('input,textarea,select,[contenteditable]')) return;
+    const order = visibleRows.map((r) => r.path);
+    const at = current ? order.indexOf(current.path) : -1;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && undo) {
+      e.preventDefault();
+      void undoDelete();
+    } else if (e.key === 'Backspace' || e.key === 'Delete') {
+      e.preventDefault();
+      void deleteSheets(picked.length ? picked : current ? [current.path] : []);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = order[Math.min(order.length - 1, Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1)))];
+      if (n && n !== current?.path) {
+        setPicked([]);
+        listFocusOpen.current = true;
+        void open(n);
+      }
+    } else if (e.key === 'Enter' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      editor.current?.focus();
+    } else if (e.key === 'Escape') setPicked([]);
+    else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && current) {
+      // 글자를 치기 시작하면 에디터로 (그 글자도 에디터에 들어감)
+      editor.current?.focus();
+    }
   };
 
   const toggleFlag = async (k: 'material' | 'favorite') => {
@@ -1040,7 +1114,7 @@ export function App() {
             </select>
           </div>
           {filterOn && <input className="filter" autoFocus placeholder={`${place?.name ?? ''} 안에서 찾기`} value={filter} onChange={(e) => setFilter(e.target.value)} />}
-          <div className="rows">
+          <div className="rows" ref={listRef} tabIndex={0} onKeyDown={onListKey} onMouseDown={() => requestAnimationFrame(() => listRef.current?.focus())}>
             {visibleRows.map((r) => (
               <button
                 key={r.path}
@@ -1052,6 +1126,7 @@ export function App() {
                     return;
                   }
                   setPicked([]);
+                  listFocusOpen.current = true;
                   void open(r.path);
                 }}
               >
@@ -1158,6 +1233,11 @@ export function App() {
               imageSrc={imageSrc}
               onOpenUrl={(u) => void openLink(u)}
               onPasteImage={pasteImage}
+              focusOnOpen={() => {
+                const f = !listFocusOpen.current;
+                listFocusOpen.current = false;
+                return f;
+              }}
               onSelection={setHasSel}
               onTyping={() => setTyping(true)}
               handle={editor}
@@ -1595,7 +1675,19 @@ export function App() {
       {filterEdit && <FilterEditor value={filterEdit} onSave={(f) => void saveFilter(f)} onClose={() => setFilterEdit(null)} />}
 
       <DialogHost />
-      {toast && <div className="toast">{toast}</div>}
+      {notice && (
+        <div className="notice" role="alert">
+          {notice}
+          <button onClick={() => setNotice('')}>닫기</button>
+        </div>
+      )}
+      {toast && !undo && <div className="toast">{toast}</div>}
+      {undo && (
+        <div className="toast undo">
+          {undo.label} <span className="hint-key">(휴지통에서도 되살릴 수 있음)</span>
+          <button onClick={() => void undoDelete()}>되돌리기 (⌘Z)</button>
+        </div>
+      )}
       {errors.length > 0 && (
         <div className="errors" role="alert">
           <b>오류가 났습니다</b> (이 글을 캡처해 보내 주세요)

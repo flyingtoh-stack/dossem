@@ -273,7 +273,8 @@ impl AppState {
     }
 
     /// 외부 파일 지우기 = 라이브러리 휴지통으로 옮기기 (원래 자리 기록)
-    pub fn trash_file(&self, path: &str) -> R<()> {
+    /// 마크다운 파일을 글방 휴지통으로 (`trash/file-…/이름.md`) — 돌려주는 값은 휴지통 안 파일
+    pub fn trash_file(&self, path: &str) -> R<String> {
         let p = Path::new(path);
         let to_dir = self
             .lib
@@ -286,7 +287,43 @@ impl AppState {
             std::fs::copy(p, &to).map_err(e)?;
             std::fs::remove_file(p).map_err(e)?;
         }
-        geulbang_store::write_atomic(&to_dir.join(".origin-path"), path.as_bytes()).map_err(e)
+        geulbang_store::write_atomic(&to_dir.join(".origin-path"), path.as_bytes()).map_err(e)?;
+        self.index.lock().unwrap().remove(path);
+        self.paths.lock().unwrap().remove(path);
+        Ok(s(&to))
+    }
+
+    /// 휴지통의 마크다운 파일을 원래 폴더로 (같은 이름이 있으면 ‘(되살림)’을 붙임)
+    pub fn restore_file(&self, trashed: &str) -> R<String> {
+        let f = Path::new(trashed);
+        let dir = f.parent().ok_or("잘못된 경로")?;
+        let origin = std::fs::read_to_string(dir.join(".origin-path"))
+            .map(PathBuf::from)
+            .map_err(|_| "원래 자리를 알 수 없습니다")?;
+        let parent = origin.parent().ok_or("잘못된 경로")?;
+        std::fs::create_dir_all(parent).map_err(e)?;
+        let mut to = origin.clone();
+        if to.exists() {
+            let stem = origin.file_stem().and_then(|x| x.to_str()).unwrap_or("글");
+            let ext = origin.extension().and_then(|x| x.to_str()).unwrap_or("md");
+            to = (1..)
+                .map(|n| {
+                    let tag = if n == 1 {
+                        String::new()
+                    } else {
+                        format!(" {n}")
+                    };
+                    parent.join(format!("{stem} (되살림{tag}).{ext}"))
+                })
+                .find(|c| !c.exists())
+                .unwrap_or(origin);
+        }
+        if std::fs::rename(f, &to).is_err() {
+            std::fs::copy(f, &to).map_err(e)?;
+            std::fs::remove_file(f).map_err(e)?;
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        Ok(s(&to))
     }
 
     /// 파일 열기: 그 파일이 있는 폴더를 외부 폴더로 붙이고 파일 경로를 돌려준다
@@ -337,6 +374,33 @@ fn collect(dir: &Path, deep: bool, out: &mut Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trash_and_restore_file() {
+        let t = tempfile::tempdir().unwrap();
+        let st = AppState::open(t.path().join("lib"), t.path().join("data")).unwrap();
+        let dir = t.path().join("글");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("가.md");
+        std::fs::write(&f, "# 가\n본문").unwrap();
+        st.add_external(&s(&dir)).unwrap();
+        let fp = s(&f);
+        let trashed = st.trash_file(&fp).unwrap();
+        assert!(!f.exists());
+        let trash = s(&st.lib.root().join("trash"));
+        let rows = st.sheets(&trash, false).unwrap();
+        assert_eq!(rows.len(), 1, "휴지통에 지운 파일이 보임");
+        assert_eq!(rows[0].path, trashed);
+        assert_eq!(st.restore(&trashed).unwrap(), fp);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "# 가\n본문");
+        assert!(st.sheets(&trash, false).unwrap().is_empty());
+        // 같은 이름이 생겼으면 이름을 바꿔 되살림
+        let t2 = st.trash_file(&fp).unwrap();
+        std::fs::write(&f, "새 글").unwrap();
+        let back = st.restore(&t2).unwrap();
+        assert!(back.ends_with("가 (되살림).md"));
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "새 글");
+    }
 
     #[test]
     fn tree_shows_only_folders_with_text() {

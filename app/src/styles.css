@@ -381,3 +381,11 @@ button.proj-goal:hover { color: var(--accent); }
 .lib .disclose { position: absolute; top: 50%; transform: translate(6px, -50%); width: 16px; height: 20px; font-size: 12px; line-height: 20px; color: var(--muted); z-index: 1; border-radius: 3px; }
 .lib .disclose:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
 .lib .row-wrap .row.sel + .row-acts, .lib .row-wrap:has(.row.sel) .disclose { color: #fff; }
+.toast.undo { display: flex; align-items: center; gap: 10px; }
+.toast.undo button { color: #8fd3cf; font-weight: 600; padding: 2px 6px; border-radius: 6px; }
+.toast.undo button:hover { background: rgba(255,255,255,.12); }
+.toast .hint-key { opacity: .6; font-size: .9em; }
+.notice { position: fixed; top: 54px; left: 50%; transform: translateX(-50%); z-index: 30; max-width: min(640px, calc(100vw - 32px)); background: #fff7e0; color: #5a4300; border: 1px solid #e8d08a; border-radius: 10px; padding: 10px 14px; font-size: 13px; line-height: 1.6; box-shadow: 0 8px 28px rgba(0,0,0,.15); display: flex; gap: 12px; align-items: flex-start; }
+.notice button { flex: none; color: #5a4300; text-decoration: underline; }
+.rows:focus { outline: none; }
+.rows:focus-within .sheet.sel { box-shadow: inset 3px 0 var(--accent), inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); }
