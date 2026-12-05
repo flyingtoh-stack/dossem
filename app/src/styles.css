@@ -496,3 +496,18 @@ button.proj-goal .pg-text { flex: 1; text-align: left; }
 /* 글 칸 안쪽 여백은 바깥(스크롤 칸)으로 — 고른 글 바탕이 글자 밖으로 번지지 않게 */
 .editor-host .cm-scroller { padding-left: 28px; padding-right: 28px; }
 .editor-host .cm-content { padding: 0 !important; width: min(var(--line-width), 100%); }
+/* 0.9.2 — 칸 폭 끌기·줄 높이·미리보기 줄 수·고른 글 통계 */
+.lib { width: var(--lib-w, 220px); position: relative; }
+.list { width: var(--list-w, 280px); position: relative; }
+.dash { width: var(--dash-w, 270px) !important; position: relative; }
+.resizer { position: absolute; top: 0; bottom: 0; right: 0; width: 6px; cursor: col-resize; z-index: 8; }
+.resizer.left { left: 0; right: auto; }
+.resizer:hover, body.resizing .resizer { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+body.resizing { cursor: col-resize; user-select: none; }
+.editor-host .cm-scroller { line-height: var(--line-height, 1.85) !important; }
+.sheet .pv { -webkit-line-clamp: var(--preview-lines, 2) !important; }
+.sheet .pv:empty { display: none; }
+.selnum { color: var(--accent); font-weight: 700; }
+.sortdir { font-size: 14px !important; }
+.export-row input.grow-input { flex: 1; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--list); color: var(--text); font: inherit; }
+[data-preview="0"] .sheet .pv { display: none; }

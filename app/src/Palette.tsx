@@ -88,5 +88,9 @@ export const MARKUPS: { key: string; title: string; before: string; after?: stri
   { key: 'cblock', title: '코멘트 블록 %%', before: '%% ', line: true },
   { key: 'hr', title: '구분선', before: '\n----\n', line: true },
   { key: 'toc', title: '목차 (toc)', before: '(toc)\n', line: true },
+  { key: 'tbl:rowBelow', title: '표: 아래에 줄 넣기', before: '' },
+  { key: 'tbl:colRight', title: '표: 오른쪽에 열 넣기', before: '' },
+  { key: 'tbl:delRow', title: '표: 이 줄 지우기', before: '' },
+  { key: 'tbl:delCol', title: '표: 이 열 지우기', before: '' },
   { key: 'table', title: '표', before: '\n| 제목 | 제목 |\n|---|---|\n| 내용 | 내용 |\n', line: true },
 ];

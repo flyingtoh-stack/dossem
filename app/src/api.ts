@@ -20,6 +20,7 @@ export interface ProjectView {
 export interface LibraryTree {
   root: string;
   inbox: string;
+  inboxCount: number;
   notes: string;
   trash: string;
   groups: TreeNode[];
@@ -151,7 +152,7 @@ export interface Api {
   search(query: string): Promise<Found[]>;
   exportSheets(paths: string[], format: 'md' | 'txt' | 'html' | 'fragment', title: string, style?: string): Promise<string>;
   /** DOCX·ePub: 저장할 곳을 묻고 파일로 (취소하면 false) */
-  exportFile(paths: string[], format: 'docx' | 'epub', title: string, style?: string): Promise<boolean>;
+  exportFile(paths: string[], format: 'docx' | 'epub', title: string, style?: string, author?: string): Promise<boolean>;
   exportStyles(): Promise<ExportStyle[]>;
   saveExportStyle(style: ExportStyle): Promise<ExportStyle>;
   deleteExportStyle(id: string): Promise<void>;
@@ -212,6 +213,12 @@ export interface Api {
   runningReadonly(): Promise<boolean>;
   /** Finder에서 열어 달라고 온 파일들 */
   takeOpenedFiles(): Promise<string[]>;
+  emptyTrash(): Promise<number>;
+  duplicateSheet(path: string): Promise<SheetRow>;
+  projectExportStyle(project: string): Promise<string | null>;
+  setProjectExportStyle(project: string, style: string): Promise<void>;
+  backupNow(): Promise<void>;
+  openBackups(): Promise<void>;
   // 프로젝트 메뉴·템플릿
   renameProject(project: string, name: string): Promise<void>;
   setProjectArchived(project: string, archived: boolean): Promise<void>;
@@ -310,11 +317,11 @@ const tauriApi: Api = {
     await invoke('write_file', { path, content });
     return true;
   },
-  exportFile: async (paths, format, title, style) => {
+  exportFile: async (paths, format, title, style, author) => {
     const { save } = await import('@tauri-apps/plugin-dialog');
     const dest = await save({ defaultPath: `${title}.${format}`, filters: [{ name: format === 'docx' ? 'Word 문서' : 'ePub 전자책', extensions: [format] }] });
     if (!dest) return false;
-    await invoke('export_file', { paths, format, title, dest, style });
+    await invoke('export_file', { paths, format, title, dest, style, author: author ?? null });
     return true;
   },
   printHtml: async (html, style) => {
@@ -387,6 +394,12 @@ const tauriApi: Api = {
   installedFonts: () => invoke('installed_fonts'),
   runningReadonly: () => invoke('running_readonly'),
   takeOpenedFiles: () => invoke('take_opened_files'),
+  emptyTrash: () => invoke('empty_trash'),
+  duplicateSheet: (path) => invoke('duplicate_sheet', { path }),
+  projectExportStyle: (project) => invoke('project_export_style', { project }),
+  setProjectExportStyle: (project, style) => invoke('set_project_export_style', { project, style }),
+  backupNow: () => invoke('backup_now'),
+  openBackups: () => invoke('open_backups'),
   renameProject: (project, name) => invoke('rename_project', { project, name }),
   setProjectArchived: (project, archived) => invoke('set_project_archived', { project, archived }),
   templates: (project) => invoke('templates', { project }),
@@ -418,6 +431,7 @@ function memoryApi(): Api {
   const tree: LibraryTree = {
     root: '/lib',
     inbox: '/lib/notes/inbox',
+    inboxCount: 2,
     notes: '/lib/notes',
     trash: '/lib/trash',
     groups: [{ path: '/lib/notes/g1', name: '수필', icon: null, children: [] }],
@@ -614,6 +628,16 @@ function memoryApi(): Api {
     openPreviousVersions: async () => {},
     runningReadonly: async () => false,
     takeOpenedFiles: async () => [],
+    emptyTrash: async () => {
+      const gone = [...sheets.values()].filter((s) => s.group === tree.trash);
+      gone.forEach((s) => sheets.delete(s.path));
+      return gone.length;
+    },
+    duplicateSheet: async (p) => row(add(get(p).group, get(p).text)),
+    projectExportStyle: async () => null,
+    setProjectExportStyle: async () => {},
+    backupNow: async () => {},
+    openBackups: async () => {},
     installedFonts: async () => [
       { label: 'Georgia', family: 'Georgia' },
       { label: 'Times New Roman', family: 'Times New Roman' },

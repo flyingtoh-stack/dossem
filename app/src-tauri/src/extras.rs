@@ -463,6 +463,17 @@ impl AppState {
         self.new_sheet(group, &text)
     }
 
+    /// 프로젝트가 기억하는 내보내기 스타일
+    pub fn project_export_style(&self, project: &str) -> R<Option<String>> {
+        Ok(self.project_info(project)?.export_style)
+    }
+
+    pub fn set_project_export_style(&self, project: &str, style: &str) -> R<()> {
+        let mut info = self.project_info(project)?;
+        info.export_style = Some(style.to_string());
+        self.write_project(project, &info)
+    }
+
     /// 최근 `days`일 쓰기 기록 (오늘 포함, 오래된 날부터)
     pub fn writing_history(&self, days: u32) -> R<Vec<DayCount>> {
         let h = self.history()?;
@@ -662,6 +673,11 @@ mod tests {
         assert_eq!(pv.name, "새 이름");
         assert!(pv.archived);
         st.set_project_archived(&p, false).unwrap();
+        st.set_project_export_style(&p, "builtin:book").unwrap();
+        assert_eq!(
+            st.project_export_style(&p).unwrap().as_deref(),
+            Some("builtin:book")
+        );
         // 본문 통계에는 템플릿이 들지 않음 (main 밖)
         let ps = st.set_project_goal(&p, Some(goal)).unwrap();
         assert_eq!(ps.sheets, 2);

@@ -60,6 +60,8 @@ pub struct ProjectView {
 pub struct LibraryTree {
     pub root: String,
     pub inbox: String,
+    /// 문서함 시트 수
+    pub inbox_count: usize,
     pub notes: String,
     pub trash: String,
     pub groups: Vec<TreeNode>,
@@ -246,6 +248,11 @@ impl AppState {
         Ok(LibraryTree {
             root: s(root),
             inbox: s(&self.lib.inbox()),
+            inbox_count: self
+                .lib
+                .list_sheets(&self.lib.inbox())
+                .map(|v| v.len())
+                .unwrap_or(0),
             notes: s(&notes),
             trash: s(&root.join("trash")),
             groups,
@@ -501,6 +508,68 @@ impl AppState {
         Ok(s(&to))
     }
 
+    /// 휴지통 비우기 (영구 삭제) — 지운 개수
+    pub fn empty_trash(&self) -> R<usize> {
+        let trash = self.lib.root().join("trash");
+        let mut n = 0;
+        for en in std::fs::read_dir(&trash).map_err(e)?.flatten() {
+            let p = en.path();
+            let r = if p.is_dir() {
+                std::fs::remove_dir_all(&p)
+            } else {
+                std::fs::remove_file(&p)
+            };
+            if r.is_ok() {
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    /// 시트 복제 (바로 아래에 ‘(사본)’)
+    pub fn duplicate(&self, path: &str) -> R<SheetRow> {
+        let doc = self.load(path)?;
+        if crate::external::is_text_file(Path::new(path)) {
+            let p = Path::new(path);
+            let stem = p.file_stem().and_then(|x| x.to_str()).unwrap_or("글");
+            let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("md");
+            let dir = p.parent().ok_or("잘못된 경로")?;
+            let to = (1..)
+                .map(|n| {
+                    let tag = if n == 1 {
+                        String::new()
+                    } else {
+                        format!(" {n}")
+                    };
+                    dir.join(format!("{stem} (사본{tag}).{ext}"))
+                })
+                .find(|c| !c.exists())
+                .ok_or("이름을 만들 수 없습니다")?;
+            geulbang_store::write_atomic(&to, doc.text.as_bytes()).map_err(e)?;
+            self.reindex()?;
+            return self
+                .load_file(&s(&to))
+                .map(|d| self.row(&to, d.info, &d.text));
+        }
+        let dir = PathBuf::from(path);
+        let group = dir.parent().ok_or("잘못된 경로")?;
+        let row = self.new_sheet(&s(group), &doc.text)?;
+        // 순서: 원본 바로 뒤
+        let siblings = self.lib.list_sheets(group).map_err(e)?;
+        let next = siblings
+            .iter()
+            .map(|(_, i)| &i.order)
+            .filter(|o| **o > doc.info.order)
+            .min()
+            .cloned();
+        let nd = PathBuf::from(&row.path);
+        let (mut ni, nt) = self.lib.load_sheet(&nd).map_err(e)?;
+        ni.order = order::between(Some(&doc.info.order), next.as_deref());
+        ni.keywords = doc.info.keywords.clone();
+        self.lib.save_sheet(group, &ni, &nt).map_err(e)?;
+        Ok(self.row(&nd, ni, &nt))
+    }
+
     /// 휴지통에서 되살리기 (시트든 마크다운 파일이든)
     pub fn restore(&self, path: &str) -> R<String> {
         if crate::external::is_text_file(Path::new(path)) {
@@ -608,6 +677,7 @@ impl AppState {
         title: &str,
         dest: &str,
         style: &str,
+        author: &str,
     ) -> R<()> {
         let texts = self.export_texts(paths)?;
         let style = self.export_style(style);
@@ -616,7 +686,7 @@ impl AppState {
             "docx" => geulbang_export::docx(&refs, title, &style),
             "epub" => {
                 let id = geulbang_core::new_id();
-                geulbang_export::epub(&refs, title, &id, &now_rfc3339(), &style)
+                geulbang_export::epub(&refs, title, author, &id, &now_rfc3339(), &style)
             }
             _ => return Err(format!("모르는 형식: {format}")),
         };

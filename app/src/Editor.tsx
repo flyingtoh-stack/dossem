@@ -20,6 +20,8 @@ export interface EditorHandle {
   flush(): Promise<void>;
   /** 커서가 있는 줄 글 */
   currentLine(): string;
+  /** 표: 줄·열 넣기·지우기 */
+  tableOp(op: 'rowBelow' | 'colRight' | 'delRow' | 'delCol'): boolean;
   text(): string;
 }
 
@@ -35,6 +37,8 @@ interface Props {
   onOpenUrl?(url: string): void;
   /** 고른 글이 있는지 (마크업 막대) */
   onSelection?(has: boolean): void;
+  /** 고른 글 (없으면 빈 글) — 대시보드 ‘고른 글 / 전체’ 통계 */
+  onSelectionText?(text: string): void;
   /** 글자를 쳤을 때 (도구 막대 숨기기) */
   onTyping?(): void;
   /** 붙여 넣은 그림 저장 → 본문에 넣을 경로 (못 하면 null) */
@@ -120,7 +124,7 @@ function continueList(view: EditorView): boolean {
   return true;
 }
 
-export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc, onOpenUrl, onSelection, onTyping, onPasteImage, focusOnOpen, handle }: Props) {
+export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc, onOpenUrl, onSelection, onSelectionText, onTyping, onPasteImage, focusOnOpen, handle }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const prefsRef = useRef(prefs);
@@ -133,8 +137,8 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
   statsRef.current = onStats;
   const cursorRef = useRef(onCursor);
   cursorRef.current = onCursor;
-  const extra = useRef({ imageSrc, onOpenUrl, onSelection, onTyping, onPasteImage, focusOnOpen });
-  extra.current = { imageSrc, onOpenUrl, onSelection, onTyping, onPasteImage, focusOnOpen };
+  const extra = useRef({ imageSrc, onOpenUrl, onSelection, onSelectionText, onTyping, onPasteImage, focusOnOpen });
+  extra.current = { imageSrc, onOpenUrl, onSelection, onSelectionText, onTyping, onPasteImage, focusOnOpen };
 
   const flush = async () => {
     const v = view.current;
@@ -172,6 +176,23 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
         EditorView.lineWrapping,
         placeholder('여기에 쓰세요 — 첫 줄이 제목이 됩니다 (# 을 앞에 붙이면 큰 제목)'),
         search({ top: true }),
+        EditorState.phrases.of({
+          Find: '찾기',
+          Replace: '바꾸기',
+          next: '다음',
+          previous: '이전',
+          all: '모두',
+          'match case': '대소문자 구분',
+          regexp: '정규식',
+          'by word': '단어 전체',
+          replace: '바꾸기',
+          'replace all': '모두 바꾸기',
+          close: '닫기',
+          'current match': '지금 찾은 것',
+          'on line': '줄',
+          'Go to line': '줄로 가기',
+          go: '가기',
+        }),
         keymap.of([{ key: 'Enter', run: (v) => tableEnter(v) || continueList(v) }, { key: 'Tab', run: tableTab(1) }, { key: 'Shift-Tab', run: tableTab(-1) }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         liveMarkup((s, l, t) => statsRef.current(s, l, t), { image: (raw) => extra.current.imageSrc?.(raw) ?? null }),
         linkClick((u) => extra.current.onOpenUrl?.(u)),
@@ -210,6 +231,10 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
           if (u.selectionSet || u.docChanged) {
             cursorRef.current(u.state.selection.main.head);
             extra.current.onSelection?.(!u.state.selection.main.empty);
+            if (!u.view.composing) {
+              const m = u.state.selection.main;
+              extra.current.onSelectionText?.(m.empty ? '' : u.state.sliceDoc(m.from, m.to));
+            }
           }
         }),
       ],
@@ -310,6 +335,49 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
       return v ? v.state.doc.lineAt(v.state.selection.main.head).text : '';
     },
     text: () => view.current?.state.doc.toString() ?? '',
+    tableOp(op) {
+      const v = view.current;
+      if (!v) return false;
+      const st = v.state;
+      const head = st.selection.main.head;
+      const cur = st.doc.lineAt(head);
+      if (!tableLine(cur.text)) return false;
+      // 표 범위
+      let a = cur.number;
+      let z = cur.number;
+      while (a > 1 && tableLine(st.doc.line(a - 1).text)) a--;
+      while (z < st.doc.lines && tableLine(st.doc.line(z + 1).text)) z++;
+      const cellsOf = (s: string) => s.trim().replace(/^\|/, '').replace(/\|$/, '').split('|');
+      const isSep = (s: string) => /^[\s|:\-]+$/.test(s);
+      // 커서가 있는 칸 번호
+      const before = cur.text.slice(0, head - cur.from);
+      const col = Math.max(0, (before.match(/\|/g) ?? []).length - 1);
+      if (op === 'rowBelow' || op === 'delRow') {
+        if (op === 'rowBelow') {
+          const n = cellsOf(cur.text).length;
+          const ins = `\n|${'  |'.repeat(n)}`;
+          v.dispatch({ changes: { from: cur.to, insert: ins }, selection: { anchor: cur.to + 3 } });
+        } else {
+          if (isSep(cur.text)) return false;
+          const from = cur.number > 1 ? st.doc.line(cur.number - 1).to : cur.from;
+          const to = cur.number > 1 ? cur.to : Math.min(st.doc.length, cur.to + 1);
+          v.dispatch({ changes: { from, to, insert: '' } });
+        }
+        v.focus();
+        return true;
+      }
+      const changes = [];
+      for (let n = a; n <= z; n++) {
+        const ln = st.doc.line(n);
+        const cells = cellsOf(ln.text);
+        if (op === 'colRight') cells.splice(col + 1, 0, isSep(ln.text) ? '---' : '  ');
+        else if (cells.length > 1) cells.splice(col, 1);
+        changes.push({ from: ln.from, to: ln.to, insert: `|${cells.join('|')}|` });
+      }
+      v.dispatch({ changes });
+      v.focus();
+      return true;
+    },
   }));
 
   // 글 아래 빈 곳을 눌러도 바로 쓸 수 있게: 끝에 커서를 두고 초점
