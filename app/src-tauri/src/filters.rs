@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub const RECENT: &str = "builtin:recent";
 pub const FAVORITES: &str = "builtin:favorites";
+pub const ALL: &str = "builtin:all";
 
 impl AppState {
     fn filters_dir(&self) -> PathBuf {
@@ -48,16 +49,17 @@ impl AppState {
     }
 
     fn builtin(id: &str) -> Option<Filter> {
-        let (name, rule) = match id {
-            RECENT => ("최근 7일", Rule::ModifiedWithin { days: 7 }),
-            FAVORITES => ("즐겨찾기", Rule::Favorite { is: true }),
+        let (name, rules) = match id {
+            RECENT => ("최근 7일", vec![Rule::ModifiedWithin { days: 7 }]),
+            FAVORITES => ("즐겨찾기", vec![Rule::Favorite { is: true }]),
+            ALL => ("모든 시트", vec![]),
             _ => return None,
         };
         Some(Filter {
             id: id.into(),
             name: name.into(),
             match_all: true,
-            rules: vec![rule],
+            rules,
         })
     }
 
@@ -120,6 +122,7 @@ mod tests {
         // 기본 필터
         assert_eq!(st.run_filter(RECENT).unwrap().len(), 2);
         assert_eq!(st.run_filter(FAVORITES).unwrap()[0].path, a.path);
+        assert!(st.run_filter(ALL).unwrap().len() >= 2, "모든 시트");
         // 내가 만든 필터: 키워드 1장 또는 ‘바다’ 포함
         let f = st
             .save_filter(Filter {

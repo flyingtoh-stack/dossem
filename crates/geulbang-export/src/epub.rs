@@ -38,6 +38,7 @@ fn xhtml(html: &str) -> String {
 pub fn epub(
     chapters: &[&str],
     title: &str,
+    author: &str,
     id: &str,
     modified: &str,
     style: &crate::ExportStyle,
@@ -128,9 +129,14 @@ pub fn epub(
         "OEBPS/nav.xhtml",
         format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"ko\" xml:lang=\"ko\"><head><meta charset=\"utf-8\"/><title>목차</title></head><body><nav epub:type=\"toc\" id=\"toc\"><h1>목차</h1><ol>{nav}</ol></nav></body></html>").as_bytes(),
     );
+    let creator = if author.trim().is_empty() {
+        String::new()
+    } else {
+        format!("<dc:creator>{}</dc:creator>", esc(author.trim()))
+    };
     put(
         "OEBPS/content.opf",
-        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"bookid\" xml:lang=\"ko\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"bookid\">urn:uuid:{id}</dc:identifier><dc:title>{}</dc:title><dc:language>ko</dc:language><meta property=\"dcterms:modified\">{modified}</meta></metadata><manifest>{manifest}</manifest><spine>{spine}</spine></package>", esc(title)).as_bytes(),
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"bookid\" xml:lang=\"ko\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"bookid\">urn:uuid:{id}</dc:identifier><dc:title>{}</dc:title><dc:language>ko</dc:language>{creator}<meta property=\"dcterms:modified\">{modified}</meta></metadata><manifest>{manifest}</manifest><spine>{spine}</spine></package>", esc(title)).as_bytes(),
     );
     zip.finish().expect("zip").into_inner()
 }
@@ -147,6 +153,7 @@ mod tests {
         let b = epub(
             &[&ch1, "# 둘째 장\n\n끝"],
             "내 책",
+            "도쌤",
             "1234",
             "2026-12-05T00:00:00Z",
             &crate::default_style(),
@@ -166,6 +173,12 @@ mod tests {
             .read_to_string(&mut nav)
             .unwrap();
         assert!(nav.contains("첫 장") && nav.contains("둘째 장"));
+        let mut opf = String::new();
+        z.by_name("OEBPS/content.opf")
+            .unwrap()
+            .read_to_string(&mut opf)
+            .unwrap();
+        assert!(opf.contains("<dc:creator>도쌤</dc:creator>"));
         assert!(z.by_name("OEBPS/images/img1.png").is_ok());
         std::fs::remove_file(png).ok();
     }

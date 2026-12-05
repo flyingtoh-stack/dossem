@@ -285,6 +285,7 @@ fn export_file(
     title: String,
     dest: String,
     style: Option<String>,
+    author: Option<String>,
 ) -> R<()> {
     st.export_file(
         &paths,
@@ -292,7 +293,33 @@ fn export_file(
         &title,
         &dest,
         style.as_deref().unwrap_or(""),
+        author.as_deref().unwrap_or(""),
     )
+}
+#[tauri::command]
+fn empty_trash(st: State<AppState>) -> R<usize> {
+    st.empty_trash()
+}
+#[tauri::command]
+fn duplicate_sheet(st: State<AppState>, path: String) -> R<SheetRow> {
+    st.duplicate(&path)
+}
+#[tauri::command]
+fn project_export_style(st: State<AppState>, project: String) -> R<Option<String>> {
+    st.project_export_style(&project)
+}
+#[tauri::command]
+fn set_project_export_style(st: State<AppState>, project: String, style: String) -> R<()> {
+    st.set_project_export_style(&project, &style)
+}
+/// 원고 백업 폴더를 Finder로
+#[tauri::command]
+fn open_backups(app: tauri::AppHandle, st: State<AppState>) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    std::fs::create_dir_all(&st.backups).map_err(|x| x.to_string())?;
+    app.opener()
+        .open_path(st.backups.to_string_lossy(), None::<&str>)
+        .map_err(|x| x.to_string())
 }
 #[tauri::command]
 fn export_styles(st: State<AppState>) -> Vec<geulbang_export::ExportStyle> {
@@ -544,7 +571,12 @@ pub fn run() {
             installed_fonts,
             running_readonly,
             update_group,
-            take_opened_files
+            take_opened_files,
+            empty_trash,
+            duplicate_sheet,
+            project_export_style,
+            set_project_export_style,
+            open_backups
         ])
         .build(tauri::generate_context!())
         .expect("글방 v2를 시작하지 못했습니다");

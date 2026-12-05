@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { api, inTauri, isTextFile, FAVORITES_FILTER, RECENT_FILTER, SHEET_LINK, type ExportStyle, type Extras, type ProjectStats, type Filter, type FilterRule, type Goal, type GoalView, type LibraryTree, type SheetRow, type TreeNode, type ProjectView, type UpdateInfo } from './api';
 import { Editor, type EditorHandle, type EditorPrefs } from './Editor';
 import { Palette, MARKUPS } from './Palette';
-import { rowCells, TABLE_TEMPLATE, type Line, type Stats } from './markup';
+import { rowCells, statsOf, TABLE_TEMPLATE, type Line, type Stats } from './markup';
 import { DialogHost, ask, confirmAsk } from './Dialog';
 import { PublishPanel } from './Publish';
 import { StyleEditor } from './StyleEditor';
@@ -22,6 +22,11 @@ type Place =
 const PREFS_KEY = 'gb.prefs.v1';
 interface Prefs extends EditorPrefs {
   fontSize: number;
+  lineHeight: number;
+  previewLines: number;
+  libW: number;
+  listW: number;
+  dashW: number;
   lineWidth: number;
   theme: 'system' | 'light' | 'dark';
   counter: 'chars' | 'words' | 'pages';
@@ -39,6 +44,11 @@ const DEFAULT_PREFS: Prefs = {
   marker: false,
   fixed: 'off',
   fontSize: 17,
+  lineHeight: 1.85,
+  previewLines: 2,
+  libW: 220,
+  listW: 280,
+  dashW: 270,
   lineWidth: 38,
   theme: 'system',
   counter: 'chars',
@@ -135,6 +145,8 @@ export function App() {
   const [showArchived, setShowArchived] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [goalOpen, setGoalOpen] = useState(false);
+  const [gctx, setGctx] = useState<null | { x: number; y: number; node: TreeNode }>(null);
+  const [selStats, setSelStats] = useState<Stats | null>(null);
   const [ctx, setCtx] = useState<null | { x: number; y: number; row: SheetRow }>(null);
   const [groupDlg, setGroupDlg] = useState<null | { mode: 'new'; parent: string; draft: GroupDraft } | { mode: 'edit'; path: string; draft: GroupDraft }>(null);
   const [notice, setNotice] = useState('');
@@ -172,6 +184,42 @@ export function App() {
     }
   });
   const [styleEdit, setStyleEdit] = useState<ExportStyle | null>(null);
+  const [author, setAuthor] = useState(() => {
+    try {
+      return localStorage.getItem('gb.author') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  // 프로젝트를 열고 내보내기를 열면 그 프로젝트가 기억한 스타일로
+  useEffect(() => {
+    if (exportOpen && project) void api.projectExportStyle(project.path).then((s) => s && setStyleId(s));
+  }, [exportOpen, project]);
+  const pickStyle = (id: string) => {
+    setStyleId(id);
+    if (project) void api.setProjectExportStyle(project.path, id);
+  };
+  /** 클립보드로: 서식 있는 글(HTML+글)·Markdown */
+  const copyAs = async (kind: 'rich' | 'md' | 'html', scope: 'sheet' | 'group') => {
+    await editor.current?.flush();
+    const paths = scope === 'sheet' && current ? [current.path] : rows.map((r) => r.path);
+    if (!paths.length) return say('복사할 시트가 없습니다');
+    try {
+      if (kind === 'md') await navigator.clipboard.writeText(await api.exportSheets(paths, 'md', '', styleId));
+      else {
+        const html = await api.exportSheets(paths, 'fragment', '', styleId);
+        if (kind === 'html') await navigator.clipboard.writeText(html);
+        else {
+          const text = await api.exportSheets(paths, 'txt', '', styleId);
+          await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]);
+        }
+      }
+      say('복사했습니다 — 다른 앱에 붙여 넣으세요');
+      setExportOpen(false);
+    } catch (e) {
+      say(`복사하지 못했습니다: ${e}`);
+    }
+  };
   useEffect(() => {
     if (exportOpen) void api.exportStyles().then(setStyles);
   }, [exportOpen]);
@@ -216,6 +264,12 @@ export function App() {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
     document.documentElement.dataset.theme = prefs.theme;
     document.documentElement.style.setProperty('--font-size', `${prefs.fontSize}px`);
+    document.documentElement.style.setProperty('--line-height', String(prefs.lineHeight));
+    document.documentElement.style.setProperty('--preview-lines', String(prefs.previewLines));
+    document.documentElement.dataset.preview = String(prefs.previewLines);
+    document.documentElement.style.setProperty('--lib-w', `${prefs.libW}px`);
+    document.documentElement.style.setProperty('--list-w', `${prefs.listW}px`);
+    document.documentElement.style.setProperty('--dash-w', `${prefs.dashW}px`);
     document.documentElement.style.setProperty('--line-width', `${prefs.lineWidth}em`);
     document.documentElement.style.setProperty('--editor-font', fontCss(prefs.font));
     document.documentElement.style.setProperty('--para-space', `${prefs.paraSpace}em`);
@@ -329,6 +383,7 @@ export function App() {
     try {
       const r = place.kind === 'external' ? await api.newFile(place.path) : await api.newSheet(place.path);
       setRows((rs) => [r, ...rs]);
+      void reloadTree();
       if (current) back.current.push(current.path);
       setCurrent({ path: r.path, text: '' });
       setDocInfo({ id: r.id, created: r.created, modified: r.modified });
@@ -446,6 +501,7 @@ export function App() {
       } else setCurrent(null);
     }
     await reloadRows();
+    void reloadTree();
     listRef.current?.focus();
     if (done.length) {
       setUndo({ paths: done, label: done.length > 1 ? `${done.length}개를 휴지통으로 옮겼습니다` : '휴지통으로 옮겼습니다' });
@@ -454,12 +510,46 @@ export function App() {
     }
   };
 
+  /** 칸 폭 끌기 (사이드바·시트 목록·대시보드) */
+  const startResize = (e: React.MouseEvent, key: 'libW' | 'listW' | 'dashW', dir: 1 | -1) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const x0 = e.clientX;
+    const w0 = prefs[key];
+    const [min, max] = key === 'libW' ? [170, 380] : key === 'listW' ? [200, 480] : [220, 420];
+    const move = (ev: MouseEvent) => setPrefs((p) => ({ ...p, [key]: Math.round(Math.min(max, Math.max(min, w0 + dir * (ev.clientX - x0)))) }));
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      document.body.classList.remove('resizing');
+    };
+    document.body.classList.add('resizing');
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+
+  const emptyTrash = async () => {
+    if (!(await confirmAsk('휴지통을 비울까요? 안의 시트·파일이 영구히 지워지며 되돌릴 수 없습니다. (자동 백업에는 남아 있습니다)'))) return;
+    const n = await api.emptyTrash();
+    setCurrent(null);
+    await reloadRows();
+    say(`${n}개를 영구히 지웠습니다`);
+  };
+
+  const duplicateSheet = async (path: string) => {
+    const r = await api.duplicateSheet(path);
+    await reloadRows();
+    await open(r.path);
+    say('복제했습니다');
+  };
+
   const undoDelete = async () => {
     if (!undo) return;
     const back: string[] = [];
     for (const p of undo.paths) back.push(await api.restoreSheet(p).catch(() => ''));
     setUndo(null);
     await reloadRows();
+    void reloadTree();
     const first = back.find(Boolean);
     if (first) {
       listFocusOpen.current = true;
@@ -680,7 +770,7 @@ export function App() {
         return;
       }
       if (format === 'docx' || format === 'epub') {
-        if (await api.exportFile(paths, format, title, styleId)) say('내보냈습니다');
+        if (await api.exportFile(paths, format, title, styleId, author)) say('내보냈습니다');
       } else {
         const content = await api.exportSheets(paths, format, title, styleId);
         if (await api.saveFileAs(content, `${title}.${format}`, format)) say('내보냈습니다');
@@ -717,14 +807,16 @@ export function App() {
   };
 
   const sortMode = (place && sort[place.path]) || 'manual';
+  const sortRev = !!(place && sort[`rev:${place.path}`]);
   const visibleRows = useMemo(() => {
     const q = filter.trim().toLowerCase();
     const list = q ? rows.filter((r) => `${r.title} ${r.preview} ${r.keywords.join(' ')}`.toLowerCase().includes(q)) : [...rows];
     if (sortMode === 'modified') list.sort((a, b) => b.modified.localeCompare(a.modified));
     else if (sortMode === 'created') list.sort((a, b) => b.created.localeCompare(a.created));
     else if (sortMode === 'title') list.sort((a, b) => a.title.localeCompare(b.title, 'ko'));
+    if (sortRev) list.reverse();
     return list;
-  }, [rows, filter, sortMode]);
+  }, [rows, filter, sortMode, sortRev]);
 
   const setSortMode = (m: 'manual' | 'modified' | 'created' | 'title') => {
     if (!place) return;
@@ -778,7 +870,10 @@ export function App() {
         e.preventDefault();
         f();
       };
-      if (k === '1') hit(() => (setPanes(3), setHideUI(false)));
+      if (k === '=' || k === '+') hit(() => setPrefs((p) => ({ ...p, fontSize: Math.min(30, p.fontSize + 1) })));
+      else if (k === '-') hit(() => setPrefs((p) => ({ ...p, fontSize: Math.max(11, p.fontSize - 1) })));
+      else if (k === '0') hit(() => setPrefs((p) => ({ ...p, fontSize: 17 })));
+      else if (k === '1') hit(() => (setPanes(3), setHideUI(false)));
       else if (k === '2') hit(() => (setPanes(2), setHideUI(false)));
       else if (k === '3') hit(() => setPanes(1));
       else if (k === '4') hit(() => setDash((d) => !d));
@@ -860,7 +955,7 @@ export function App() {
               onContextMenu={(e) => {
                 if (kind !== 'group') return;
                 e.preventDefault();
-                editGroup(n);
+                setGctx({ x: e.clientX, y: e.clientY, node: n });
               }}
               onDoubleClick={() => kind === 'group' && editGroup(n)}
             >
@@ -913,6 +1008,7 @@ export function App() {
           aria-label="라이브러리"
           ref={libRef}
           tabIndex={-1}
+          style={{ position: 'relative' }}
           onMouseDown={(e) => {
             if (!(e.target as HTMLElement).closest('input,select,textarea')) requestAnimationFrame(() => libRef.current?.focus());
           }}
@@ -935,6 +1031,7 @@ export function App() {
             }
           }}
         >
+          <div className="resizer" title="끌어서 폭 바꾸기" onMouseDown={(e) => startResize(e, 'libW', 1)} />
           <div className="lib-top" data-tauri-drag-region>
             {project && (
               <button className="cbtn" title="라이브러리로" onClick={() => (setProject(null), pick({ kind: 'group', path: tree.inbox, name: '문서함' }))}>
@@ -1029,6 +1126,7 @@ export function App() {
                 <button className={`row${place?.path === tree.inbox ? ' sel' : ''}`} onClick={() => pick({ kind: 'group', path: tree.inbox, name: '문서함' })}>
                   <Ico name="inbox" />
                   <span className="nm">문서함</span>
+                  {tree.inboxCount > 0 && <span className="count">{tree.inboxCount}</span>}
                 </button>
                 <Tree nodes={tree.groups} depth={0} kind="group" />
               </Section>
@@ -1107,12 +1205,13 @@ export function App() {
                 }
               >
                 {[
+                  { id: 'builtin:all', name: '모든 시트' },
                   { id: RECENT_FILTER, name: '최근 7일' },
                   { id: FAVORITES_FILTER, name: '즐겨찾기' },
                   ...filters,
                 ].map((f) => (
                   <button key={f.id} className={`row${place?.kind === 'filter' && place.path === f.id ? ' sel' : ''}`} onClick={() => pick({ kind: 'filter', path: f.id, name: f.name })}>
-                    <Ico name={f.id === FAVORITES_FILTER ? 'star' : 'filter'} />
+                    <Ico name={f.id === FAVORITES_FILTER ? 'star' : f.id === 'builtin:all' ? 'sheets' : 'filter'} />
                     <span className="nm">{f.name}</span>
                   </button>
                 ))}
@@ -1149,6 +1248,7 @@ export function App() {
 
       {showList && (
         <section className="list" aria-label="시트 목록">
+          <div className="resizer" title="끌어서 폭 바꾸기" onMouseDown={(e) => startResize(e, 'listW', 1)} />
           <div className="list-top" data-tauri-drag-region>
             {panes < 3 && <span className="traffic-space" />}
             <span className="grow" data-tauri-drag-region />
@@ -1189,6 +1289,23 @@ export function App() {
                 </button>
               </>
             )}
+            {place?.kind === 'trash' && (
+              <button className="tb" title="휴지통 비우기 (되돌릴 수 없음)" onClick={() => void emptyTrash()}>
+                <Ico name="trash" size={17} />
+              </button>
+            )}
+            <button
+              className="tb sortdir"
+              title={sortRev ? '거꾸로 (눌러서 바로)' : '바로 (눌러서 거꾸로)'}
+              onClick={() => {
+                if (!place) return;
+                const next = { ...sort, [`rev:${place.path}`]: !sortRev } as typeof sort;
+                setSort(next);
+                localStorage.setItem('gb.sort.v1', JSON.stringify(next));
+              }}
+            >
+              {sortRev ? '↑' : '↓'}
+            </button>
             <select className="sort" title="정렬" value={sortMode} onChange={(e) => setSortMode(e.target.value as typeof sortMode)}>
               <option value="manual">수동</option>
               <option value="modified">고친 날</option>
@@ -1328,6 +1445,7 @@ export function App() {
                 return f;
               }}
               onSelection={setHasSel}
+              onSelectionText={(s) => setSelStats(s ? statsOf(s) : null)}
               onTyping={() => setTyping(true)}
               handle={editor}
             />
@@ -1363,6 +1481,7 @@ export function App() {
 
       {showDash && current && (
         <aside className="dash" aria-label="대시보드">
+          <div className="resizer left" title="끌어서 폭 바꾸기" onMouseDown={(e) => startResize(e, 'dashW', -1)} />
           <div className="dash-top" data-tauri-drag-region>
             <span className="grow" data-tauri-drag-region />
             <button className="cbtn on" title="대시보드 닫기 (⌘4)" onClick={() => setDash(false)}>
@@ -1403,7 +1522,7 @@ export function App() {
                 {stats && (
                   <dl className="stats">
                     <dt>글자</dt>
-                    <dd>{stats.chars.toLocaleString()}</dd>
+                    <dd>{selStats && <span className="selnum">{selStats.chars.toLocaleString()} / </span>}{stats.chars.toLocaleString()}</dd>
                     {dashTab === 'progress' && (
                       <>
                         <dt>공백 뺀 글자</dt>
@@ -1411,7 +1530,7 @@ export function App() {
                       </>
                     )}
                     <dt>단어 수</dt>
-                    <dd>{stats.words.toLocaleString()}</dd>
+                    <dd>{selStats && <span className="selnum">{selStats.words.toLocaleString()} / </span>}{stats.words.toLocaleString()}</dd>
                     {dashTab === 'progress' && (
                       <>
                         <dt>문장</dt>
@@ -1465,7 +1584,7 @@ export function App() {
                   </button>
                 }
               >
-                <KeywordBox row={currentRow} onChange={(r) => setRows((rs) => rs.map((x) => (x.path === r.path ? r : x)))} />
+                <KeywordBox row={currentRow} allKeywords={[...new Set(rows.flatMap((r) => r.keywords))].sort()} onChange={(r) => setRows((rs) => rs.map((x) => (x.path === r.path ? r : x)))} />
               </DashSection>
             )}
             {(dashTab === 'overview' || dashTab === 'outline') && prefs.dashParts.outline && (
@@ -1601,6 +1720,10 @@ export function App() {
           onPick={(it) => {
             setPalette(null);
             const m = MARKUPS.find((x) => x.key === it.key)!;
+            if (m.key.startsWith('tbl:')) {
+              if (!editor.current?.tableOp(m.key.slice(4) as 'rowBelow')) say('표 안에 커서를 두고 쓰세요');
+              return;
+            }
             if (m.line) editor.current?.insert(m.before);
             else editor.current?.wrap(m.before, m.after ?? m.before);
           }}
@@ -1645,6 +1768,12 @@ export function App() {
               </select>
             </label>
             <label>
+              줄 높이 <input type="range" min={1.3} max={2.6} step={0.05} value={prefs.lineHeight} onChange={(e) => setPrefs({ ...prefs, lineHeight: +e.target.value })} /> {prefs.lineHeight.toFixed(2)}
+            </label>
+            <label>
+              미리보기 줄 수 <input type="range" min={0} max={5} step={1} value={prefs.previewLines} onChange={(e) => setPrefs({ ...prefs, previewLines: +e.target.value })} /> {prefs.previewLines}줄
+            </label>
+            <label>
               문단 간격 <input type="range" min={0} max={1.5} step={0.1} value={prefs.paraSpace} onChange={(e) => setPrefs({ ...prefs, paraSpace: +e.target.value })} /> {prefs.paraSpace}em
             </label>
             <label>
@@ -1682,6 +1811,12 @@ export function App() {
             <label>
               <input type="checkbox" checked={prefs.marker} onChange={(e) => setPrefs({ ...prefs, marker: e.target.checked })} /> 현재 줄 표시
             </label>
+            <h3>백업</h3>
+            <div className="update-row">
+              <span>원고는 1시간마다 자동 백업 (시간·일·주·월)</span>
+              <button onClick={() => void api.backupNow().then(() => say('지금 백업했습니다'), (e) => say(String(e)))}>지금 백업</button>
+              <button onClick={() => void api.openBackups().catch((e) => say(String(e)))}>백업 폴더</button>
+            </div>
             <h3>버전</h3>
             <div className="update-row">
               <span>글방 v2 {version}</span>
@@ -1717,7 +1852,7 @@ export function App() {
             <p className="hint">코멘트·지울 표시·추가자료는 빠집니다.</p>
             <div className="export-row">
               <b>스타일</b>
-              <select value={styleId} onChange={(e) => setStyleId(e.target.value)}>
+              <select value={styleId} onChange={(e) => pickStyle(e.target.value)}>
                 {styles.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -1737,6 +1872,34 @@ export function App() {
                 ))}
               </div>
             ))}
+            <div className="export-row">
+              <b>복사</b>
+              <button disabled={!current} onClick={() => void copyAs('rich', 'sheet')} title="Pages·메일·한글 등에 서식 그대로">
+                서식 있는 글
+              </button>
+              <button disabled={!current} onClick={() => void copyAs('md', 'sheet')}>
+                Markdown
+              </button>
+              <button disabled={!current} onClick={() => void copyAs('html', 'sheet')}>
+                HTML
+              </button>
+            </div>
+            <label className="export-row">
+              <b>저자</b>
+              <input
+                className="grow-input"
+                value={author}
+                placeholder="ePub 전자책에 넣을 이름"
+                onChange={(e) => {
+                  setAuthor(e.target.value);
+                  try {
+                    localStorage.setItem('gb.author', e.target.value);
+                  } catch {
+                    /* 괜찮음 */
+                  }
+                }}
+              />
+            </label>
             <p className="hint small">PDF는 인쇄 창이 열리면 왼쪽 아래 ‘PDF’ › ‘PDF로 저장’을 고르세요. Word(.docx)는 Pages·한글에서도 열립니다.</p>
           </div>
         </div>
@@ -1760,6 +1923,7 @@ export function App() {
               return (
                 <>
                   <button onClick={go(() => open(r.path))}>열기</button>
+                  <button onClick={go(() => duplicateSheet(r.path))}>복제</button>
                   {!file && <button onClick={go(flag('favorite'))}>{r.favorite ? '즐겨찾기 빼기' : '즐겨찾기'}</button>}
                   {!file && <button onClick={go(flag('material'))}>{r.material ? '추가자료 풀기' : '추가자료로 (통계·내보내기 제외)'}</button>}
                   {isCur && <button onClick={go(splitHere)}>커서 자리에서 나누기</button>}
@@ -1772,6 +1936,15 @@ export function App() {
                 </>
               );
             })()}
+          </div>
+        </div>
+      )}
+
+      {gctx && (
+        <div className="ctx-back" onMouseDown={() => setGctx(null)} onContextMenu={(e) => (e.preventDefault(), setGctx(null))}>
+          <div className="ctx-menu menu-list" style={{ left: Math.min(gctx.x, window.innerWidth - 230), top: Math.min(gctx.y, window.innerHeight - 160) }} onMouseDown={(e) => e.stopPropagation()}>
+            <button onClick={() => (setGctx(null), editGroup(gctx.node))}>그룹 편집… (이름·색·아이콘)</button>
+            <button onClick={() => (setGctx(null), newGroup(gctx.node.path))}>새 하위 그룹…</button>
           </div>
         </div>
       )}
@@ -1988,12 +2161,19 @@ function GoalBox({ view, onSet, startEdit, onClose }: { view: GoalView | null; o
   );
 }
 
-function KeywordBox({ row, onChange }: { row?: SheetRow; onChange(r: SheetRow): void }) {
+function KeywordBox({ row, onChange, allKeywords }: { row?: SheetRow; onChange(r: SheetRow): void; allKeywords: string[] }) {
   const [v, setV] = useState('');
   if (!row) return null;
   const set = async (keywords: string[]) => onChange(await api.setFlags(row.path, { keywords }));
   return (
     <div className="keywords">
+      <datalist id="kw-all">
+        {allKeywords
+          .filter((k) => !row.keywords.includes(k))
+          .map((k) => (
+            <option key={k} value={k} />
+          ))}
+      </datalist>
       {row.keywords.map((k) => (
         <span key={k} className="kw">
           {k}
@@ -2004,6 +2184,7 @@ function KeywordBox({ row, onChange }: { row?: SheetRow; onChange(r: SheetRow): 
       ))}
       <input
         placeholder="키워드 추가"
+        list="kw-all"
         value={v}
         onChange={(e) => setV(e.target.value)}
         onKeyDown={(e) => {
