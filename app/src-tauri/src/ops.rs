@@ -204,6 +204,15 @@ impl AppState {
                 paths.insert(info.id, dir);
             }
         }
+        // 붙인 마크다운 폴더의 .md 파일도 빠르게 열기·검색에 (id = 파일 경로)
+        for folder in self.external_folders() {
+            for row in self.list_files(&folder, true).unwrap_or_default() {
+                if let Ok(doc) = self.load_file(&row.path) {
+                    idx.upsert(&row.path, &row.title, &doc.text);
+                    paths.insert(row.path.clone(), PathBuf::from(&row.path));
+                }
+            }
+        }
         *self.index.lock().unwrap() = idx;
         *self.paths.lock().unwrap() = paths;
         Ok(())
@@ -448,7 +457,7 @@ impl AppState {
         let paths = self.paths.lock().unwrap().clone();
         let mut out = Vec::new();
         for (_id, dir) in paths {
-            if let Ok((_, text)) = self.lib.load_sheet(&dir) {
+            if let Ok(SheetDoc { text, .. }) = self.load(&s(&dir)) {
                 let (title, preview) = title_and_preview(&text, 60);
                 if let Some(score) = geulbang_core::quick_open::score(query, &title) {
                     out.push(Found {

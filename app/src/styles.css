@@ -249,3 +249,29 @@ input, select { font: inherit; color: inherit; }
 .errors { position: fixed; left: 16px; bottom: 16px; max-width: 520px; background: #fff3f2; color: #8c2a22; border: 1px solid #f0b7b1; border-radius: 10px; padding: 10px 14px; font-size: 12px; z-index: 40; }
 .errors div { font-family: ui-monospace, Menlo, monospace; margin-top: 4px; word-break: break-all; }
 .errors button { margin-top: 6px; text-decoration: underline; }
+
+/* ---------- 0.3.0: 글쓰기 편의 ---------- */
+.editor-host .cm-scroller { font-family: var(--editor-font, var(--serif)); }
+.editor-host .gb-p { padding-bottom: var(--para-space, .4em) !important; text-indent: var(--indent, 0); }
+.editor-host .cm-cursor { border-left-width: var(--caret, 2px); border-left-color: var(--accent); }
+.toolbar { transition: opacity .25s; }
+.toolbar.fade { opacity: 0; }
+.toolbar.fade:hover { opacity: 1; }
+.markup-bar { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 2px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.18); z-index: 8; white-space: nowrap; max-width: calc(100% - 24px); overflow-x: auto; }
+.markup-bar button { padding: 4px 10px; border-radius: 8px; font-size: 13px; color: var(--text); white-space: nowrap; flex: none; }
+.markup-bar button:hover { background: var(--accent-soft); color: var(--accent); }
+.markup-bar .mk { background: var(--mark); padding: 0 3px; border-radius: 2px; }
+.gb-imgprev { display: block; margin: 6px 0 4px; }
+.gb-imgprev img { max-width: 100%; max-height: 14em; border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,.12); }
+.gb-imgprev.broken { display: none; }
+.row-wrap { position: relative; }
+.row-acts { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); display: none; gap: 2px; }
+.row-wrap.ext:hover .row-acts { display: inline-flex; }
+.row-acts button { width: 20px; height: 20px; border-radius: 5px; color: var(--muted); background: var(--lib); font-size: 11px; }
+.row-acts button:hover { color: var(--text); background: color-mix(in srgb, var(--text) 10%, var(--lib)); }
+.rule { display: flex; gap: 6px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
+.rule input, .rule select, .panel .grow-input { border: 1px solid var(--line); border-radius: 6px; background: var(--bg); padding: 3px 6px; }
+.rule input[type='number'] { width: 64px; }
+.rule button { width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--line); }
+.panel .grow-input { flex: 1; }
+.row-btns .primary { background: var(--accent); color: #fff; border-color: var(--accent); }
