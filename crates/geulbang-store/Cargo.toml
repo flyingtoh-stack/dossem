@@ -1,0 +1,15 @@
+[package]
+name = "geulbang-store"
+description = "글방 v2 라이브러리 저장: 시트 번들 원자적 쓰기·읽기, 휴지통, 비상 저널"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+geulbang-core = { path = "../geulbang-core" }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

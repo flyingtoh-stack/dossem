@@ -1,0 +1,12 @@
+[package]
+name = "geulbang-core"
+description = "글방 v2 데이터 모델: 시트·그룹·프로젝트·필터·키워드·목표, 순서 키"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
