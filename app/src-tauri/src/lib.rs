@@ -1,5 +1,6 @@
 //! 글방 v2 — Tauri 껍데기. 명령은 `ops`의 함수를 부르기만 한다.
 
+pub mod arrange;
 pub mod external;
 pub mod extras;
 pub mod filters;
@@ -297,6 +298,24 @@ fn export_file(
     )
 }
 #[tauri::command]
+fn place_sheet(
+    st: State<AppState>,
+    path: String,
+    group: String,
+    before: Option<String>,
+) -> R<String> {
+    st.place_sheet(&path, &group, before.as_deref())
+}
+#[tauri::command]
+fn place_group(
+    st: State<AppState>,
+    path: String,
+    parent: String,
+    before: Option<String>,
+) -> R<String> {
+    st.place_group(&path, &parent, before.as_deref())
+}
+#[tauri::command]
 fn empty_trash(st: State<AppState>) -> R<usize> {
     st.empty_trash()
 }
@@ -573,6 +592,8 @@ pub fn run() {
             update_group,
             take_opened_files,
             empty_trash,
+            place_sheet,
+            place_group,
             duplicate_sheet,
             project_export_style,
             set_project_export_style,
