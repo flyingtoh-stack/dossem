@@ -9,7 +9,7 @@ mod inline;
 mod sentence;
 mod stats;
 
-pub use block::{parse_blocks, Block, BlockKind};
+pub use block::{parse_blocks, table_align, table_cells, Align, Block, BlockKind};
 pub use inline::{parse_inline, Inline, InlineKind};
 pub use sentence::sentence_ranges;
 pub use stats::{stats, Stats};
@@ -27,10 +27,20 @@ pub fn title_and_preview(text: &str, preview_chars: usize) -> (String, String) {
                 | BlockKind::CodeFence { .. }
                 | BlockKind::CodeFenceEnd
                 | BlockKind::Toc
+                | BlockKind::TableSep
         ) {
             continue;
         }
-        let line = plain_line(&text[b.content_start..b.end]);
+        let line = if b.kind == BlockKind::TableRow {
+            let row = &text[b.start..b.end];
+            table_cells(row)
+                .into_iter()
+                .map(|(s, e)| plain_line(&row[s..e]))
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            plain_line(&text[b.content_start..b.end])
+        };
         let line = line.trim();
         if line.is_empty() {
             continue;

@@ -4,7 +4,7 @@ import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, search } from '@codemirror/search';
-import { liveMarkup, focusMode, fixedScroll, linkClick, type Highlight, type Fixed, type Stats, type Line } from './markup';
+import { liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, type Highlight, type Fixed, type Stats, type Line } from './markup';
 
 export interface EditorPrefs {
   highlight: Highlight;
@@ -40,6 +40,64 @@ interface Props {
   /** 붙여 넣은 그림 저장 → 본문에 넣을 경로 (못 하면 null) */
   onPasteImage?(file: File): Promise<string | null>;
   handle: Ref<EditorHandle>;
+}
+
+const tableLine = (s: string) => {
+  const x = s.trim();
+  return x.length >= 2 && x.startsWith('|') && x.endsWith('|');
+};
+
+/** 표 안에서 Tab·⇧Tab: 다음·앞 칸으로 (끝 칸에서 Tab이면 새 줄) */
+function tableTab(dir: 1 | -1) {
+  return (view: EditorView): boolean => {
+    const { state } = view;
+    const sel = state.selection.main;
+    const line = state.doc.lineAt(sel.head);
+    if (!tableLine(line.text)) return false;
+    const off = sel.head - line.from;
+    const pipes: number[] = [];
+    for (let i = 0; i < line.text.length; i++) if (line.text[i] === '|' && line.text[i - 1] !== '\\') pipes.push(i);
+    const cur = pipes.filter((p) => p < off).length - 1; // 지금 칸 번호
+    const target = cur + dir;
+    const go = (ln: typeof line, idx: number) => {
+      const ps: number[] = [];
+      for (let i = 0; i < ln.text.length; i++) if (ln.text[i] === '|' && ln.text[i - 1] !== '\\') ps.push(i);
+      if (idx < 0 || idx >= ps.length - 1) return false;
+      let a = ps[idx] + 1;
+      let b = ps[idx + 1];
+      while (a < b && ln.text[a] === ' ') a++;
+      while (b > a && ln.text[b - 1] === ' ') b--;
+      if (a === b) a = b = Math.min(ps[idx] + 2, ps[idx + 1]); // 빈 칸: 앞 빈칸 하나 뒤
+      view.dispatch({ selection: { anchor: ln.from + a, head: ln.from + b }, scrollIntoView: true });
+      return true;
+    };
+    if (go(line, target)) return true;
+    // 줄 끝·처음을 넘으면 다음·앞 줄 (구분 줄은 건너뜀)
+    let n = line.number + dir;
+    while (n >= 1 && n <= state.doc.lines) {
+      const ln = state.doc.line(n);
+      if (!tableLine(ln.text)) break;
+      if (!/^[\s|:\-]+$/.test(ln.text)) {
+        const cnt = ln.text.split('|').length - 3;
+        return go(ln, dir === 1 ? 0 : Math.max(0, cnt));
+      }
+      n += dir;
+    }
+    if (dir === 1) return tableEnter(view, true);
+    return true;
+  };
+}
+
+/** 표 줄 끝에서 ⏎: 같은 칸 수의 새 줄 */
+function tableEnter(view: EditorView, force = false): boolean {
+  const { state } = view;
+  const sel = state.selection.main;
+  const line = state.doc.lineAt(sel.head);
+  if (!tableLine(line.text) || (!force && sel.head !== line.to)) return false;
+  const cells = Math.max(1, line.text.trim().split('|').length - 2);
+  const row = `\n|${'  |'.repeat(cells)}`;
+  view.dispatch({ changes: { from: line.to, insert: row }, selection: { anchor: line.to + 3 }, scrollIntoView: true });
+  return true;
 }
 
 /** 목록 이어 쓰기: 목록 줄에서 ⏎ 하면 같은 기호로 다음 줄, 빈 항목에서 ⏎ 하면 목록 끝 */
@@ -112,9 +170,11 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
         EditorView.lineWrapping,
         placeholder('여기에 쓰세요 — 첫 줄이 제목이 됩니다 (# 을 앞에 붙이면 큰 제목)'),
         search({ top: true }),
-        keymap.of([{ key: 'Enter', run: continueList }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+        keymap.of([{ key: 'Enter', run: (v) => tableEnter(v) || continueList(v) }, { key: 'Tab', run: tableTab(1) }, { key: 'Shift-Tab', run: tableTab(-1) }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         liveMarkup((s, l, t) => statsRef.current(s, l, t), { image: (raw) => extra.current.imageSrc?.(raw) ?? null }),
         linkClick((u) => extra.current.onOpenUrl?.(u)),
+        tableView,
+        tableArrows,
         EditorView.domEventHandlers({
           // 그림 붙여 넣기 → 시트 그림 폴더에 저장하고 ![](경로) 넣기
           paste(e, v) {

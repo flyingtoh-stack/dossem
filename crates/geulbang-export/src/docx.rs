@@ -1,7 +1,8 @@
 //! DOCX 내보내기 — Word·Pages·한글에서 열리는 문서. 제목·인용·목록·코드·하이라이트·링크·그림·각주를 살린다.
 //! 코멘트·지울 표시는 다른 형식과 같이 뺀다.
 
-use crate::{is_internal, split_image, unescape_path};
+use crate::{collect_table, is_internal, split_image, unescape_path};
+use geulbang_markup::Align;
 use geulbang_markup::{parse_blocks, parse_inline, BlockKind, InlineKind};
 use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
@@ -195,9 +196,69 @@ impl Doc {
 pub fn docx(sheets: &[&str], title: &str) -> Vec<u8> {
     let src = sheets.join("\n\n");
     let mut d = Doc::default();
-    for b in parse_blocks(&src) {
+    let blocks = parse_blocks(&src);
+    let mut next = 0;
+    for (idx, b) in blocks.iter().enumerate() {
+        if idx < next {
+            continue;
+        }
         let body = &src[b.content_start..b.end];
         match b.kind {
+            BlockKind::TableRow | BlockKind::TableSep => {
+                let (tb, j) = collect_table(&src, &blocks, idx);
+                next = j;
+                let cols = tb
+                    .head
+                    .iter()
+                    .chain(tb.rows.iter())
+                    .map(Vec::len)
+                    .max()
+                    .unwrap_or(1)
+                    .max(1);
+                let w = 9000 / cols;
+                let mut x = String::from("<w:tbl><w:tblPr><w:tblStyle w:val=\"Table\"/><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblBorders><w:top w:val=\"single\" w:sz=\"4\" w:color=\"BBBBBB\"/><w:left w:val=\"single\" w:sz=\"4\" w:color=\"BBBBBB\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"BBBBBB\"/><w:right w:val=\"single\" w:sz=\"4\" w:color=\"BBBBBB\"/><w:insideH w:val=\"single\" w:sz=\"4\" w:color=\"BBBBBB\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:color=\"BBBBBB\"/></w:tblBorders><w:tblCellMar><w:left w:w=\"100\" w:type=\"dxa\"/><w:right w:w=\"100\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid>");
+                for _ in 0..cols {
+                    x.push_str(&format!("<w:gridCol w:w=\"{w}\"/>"));
+                }
+                x.push_str("</w:tblGrid>");
+                let rows: Vec<(bool, &Vec<&str>)> = tb
+                    .head
+                    .iter()
+                    .map(|h| (true, h))
+                    .chain(tb.rows.iter().map(|r| (false, r)))
+                    .collect();
+                for (head, r) in rows {
+                    x.push_str("<w:tr>");
+                    if head {
+                        x.push_str("<w:trPr><w:tblHeader/></w:trPr>");
+                    }
+                    for k in 0..cols {
+                        let c = r.get(k).copied().unwrap_or("");
+                        let jc = match tb.aligns.get(k) {
+                            Some(Align::Center) => "<w:jc w:val=\"center\"/>",
+                            Some(Align::Right) => "<w:jc w:val=\"right\"/>",
+                            _ => "",
+                        };
+                        let shade = if head {
+                            "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F3F3F3\"/>"
+                        } else {
+                            ""
+                        };
+                        let runs = d.runs(
+                            c,
+                            Look {
+                                b: head,
+                                ..Look::default()
+                            },
+                            false,
+                        );
+                        x.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>{shade}</w:tcPr><w:p><w:pPr><w:spacing w:after=\"0\"/>{jc}</w:pPr>{runs}</w:p></w:tc>"));
+                    }
+                    x.push_str("</w:tr>");
+                }
+                x.push_str("</w:tbl><w:p/>");
+                d.body.push_str(&x);
+            }
             BlockKind::Empty
             | BlockKind::CommentBlock
             | BlockKind::CodeFence { .. }

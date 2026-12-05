@@ -34,6 +34,89 @@ pub enum BlockKind {
     RawBlock,
     /// `(toc)` — 목차 자리
     Toc,
+    /// `| 칸 | 칸 |` — 표의 한 줄
+    TableRow,
+    /// `|---|:---:|` — 표 머리 아래 구분 줄 (정렬)
+    TableSep,
+}
+
+/// 표 칸 정렬
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Align {
+    Default,
+    Left,
+    Center,
+    Right,
+}
+
+/// 표 줄의 칸 내용 바이트 범위 (앞뒤 빈칸 뺌). `\|`는 칸 나눔이 아님.
+pub fn table_cells(line: &str) -> Vec<(usize, usize)> {
+    let b = line.as_bytes();
+    let mut i = line.len() - line.trim_start().len();
+    if b.get(i) == Some(&b'|') {
+        i += 1;
+    }
+    let end = {
+        let t = line.trim_end();
+        if t.ends_with('|') && !t.ends_with("\\|") {
+            t.len() - 1
+        } else {
+            t.len()
+        }
+    };
+    let mut out = Vec::new();
+    let mut start = i;
+    let mut j = i;
+    while j < end {
+        if b[j] == b'\\' {
+            j += 2;
+            continue;
+        }
+        if b[j] == b'|' {
+            out.push(trim_range(line, start, j));
+            start = j + 1;
+        }
+        j += 1;
+    }
+    out.push(trim_range(line, start, end.max(start)));
+    out
+}
+
+fn trim_range(line: &str, s: usize, e: usize) -> (usize, usize) {
+    let seg = &line[s..e];
+    let lead = seg.len() - seg.trim_start().len();
+    let tail = seg.len() - seg.trim_end().len();
+    (s + lead, (e - tail).max(s + lead))
+}
+
+/// 구분 줄 → 칸마다 정렬
+pub fn table_align(sep: &str) -> Vec<Align> {
+    table_cells(sep)
+        .into_iter()
+        .map(|(s, e)| {
+            let c = &sep[s..e];
+            match (c.starts_with(':'), c.ends_with(':') && c.len() > 1) {
+                (true, true) => Align::Center,
+                (true, false) => Align::Left,
+                (false, true) => Align::Right,
+                _ => Align::Default,
+            }
+        })
+        .collect()
+}
+
+fn is_table_row(t: &str) -> bool {
+    let t = t.trim_end();
+    t.len() >= 3 && t.starts_with('|') && t.ends_with('|')
+}
+
+fn is_table_sep(t: &str) -> bool {
+    is_table_row(t)
+        && t.contains('-')
+        && t.trim_end()
+            .chars()
+            .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -91,6 +174,12 @@ fn classify(line: &str, in_code: &mut bool) -> (BlockKind, usize) {
     }
     if t.trim_end() == "(toc)" {
         return (BlockKind::Toc, line.len());
+    }
+    if is_table_sep(t) {
+        return (BlockKind::TableSep, line.len());
+    }
+    if is_table_row(t) {
+        return (BlockKind::TableRow, 0);
     }
     if let Some(n) = heading_level(line) {
         let skip = n as usize + if line.len() > n as usize { 1 } else { 0 };
@@ -159,6 +248,40 @@ fn list_marker(line: &str) -> Option<(bool, u16, usize)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tables() {
+        let src = "| 이름 | 나이 |\n|:---|---:|\n| 가 \\| 나 | 3 |\n|비|";
+        let k: Vec<_> = parse_blocks(src).into_iter().map(|b| b.kind).collect();
+        assert_eq!(
+            k,
+            vec![
+                BlockKind::TableRow,
+                BlockKind::TableSep,
+                BlockKind::TableRow,
+                BlockKind::TableRow
+            ]
+        );
+        let row = "| 가 \\| 나 | 3 |";
+        let cells: Vec<&str> = table_cells(row)
+            .into_iter()
+            .map(|(s, e)| &row[s..e])
+            .collect();
+        assert_eq!(cells, vec!["가 \\| 나", "3"]);
+        assert_eq!(
+            table_align("|:---|---:|:-:|---|"),
+            vec![Align::Left, Align::Right, Align::Center, Align::Default]
+        );
+        let empty = "| | x |";
+        let cells: Vec<&str> = table_cells(empty)
+            .into_iter()
+            .map(|(s, e)| &empty[s..e])
+            .collect();
+        assert_eq!(cells, vec!["", "x"]);
+        // 구분 줄만 있는 건 표 줄, 줄표 하나뿐인 `|-|`도 구분
+        assert_eq!(parse_blocks("|-|")[0].kind, BlockKind::TableSep);
+        assert_eq!(parse_blocks("a | b")[0].kind, BlockKind::Paragraph);
+    }
+
     use super::*;
 
     fn kinds(t: &str) -> Vec<BlockKind> {
