@@ -350,3 +350,12 @@ button.proj-goal:hover { color: var(--accent); }
 .gb-table mark { background: var(--mark); color: inherit; }
 .cm-line.gb-tr { font-family: ui-monospace, Menlo, monospace; font-size: .9em; }
 .cm-line.gb-tsep { color: var(--syntax); }
+/* 발행 */
+.panel.publish { width: min(560px, calc(100vw - 32px)); }
+.pub-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0; font-size: 13px; }
+.pub-row > b { width: 44px; flex: none; color: var(--muted); font-weight: 500; }
+.pub-row input:not([type]), .pub-row input[type="password"], .pub-row select { flex: 1; min-width: 180px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--list); color: var(--text); font: inherit; }
+.pub-row button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 7px; }
+.pub-row label { display: inline-flex; align-items: center; gap: 4px; }
+.pub-done { margin: 12px 0 0; color: var(--accent); font-size: 13px; }
+.link.inline { display: inline; padding: 0; }

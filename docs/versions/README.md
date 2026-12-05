@@ -1,0 +1,18 @@
+# 글방 v2 버전 기록 (백업 목록)
+
+버전마다 GitHub 릴리스가 백업입니다. 릴리스 페이지에서 **앱(.dmg)** 과 **소스 코드(Source code .zip)** 를 받을 수 있습니다.
+
+| 버전 | 날짜 | 기록 | 내려받기 |
+|---|---|---|---|
+| 0.6.0 | 2026-12-05 | [v0.6.0.md](v0.6.0.md) | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.6.0) |
+| 0.5.0 | 2026-12-05 | PDF·Word·ePub 내보내기, 템플릿, 프로젝트 메뉴 | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.5.0) |
+| 0.4.0 | 2026-12-05 | 노트·책갈피·첨부·그림 붙여 넣기·글끼리 링크·쓰기 기록·프로젝트 통계 | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.4.0) |
+| 0.3.0 | 2026-12-05 | 필터·그림 미리보기·링크 열기·마크업 막대·타이포그래피 | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.3.0) |
+| 0.2.0 | 2026-12-05 | Ulysses 배치 화면·마크다운 폴더·앱 안 업데이트 | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.2.0) |
+
+## 이전 버전으로 되돌리는 법
+1. 위 표에서 원하는 버전의 릴리스를 열고 `geulbang-v2-<버전>.dmg`를 받습니다.
+2. 열어서 「글방 v2」를 응용 프로그램 폴더로 끌어 놓고 ‘대치’를 고릅니다.
+3. 원고(`~/Documents/글방 라이브러리`)는 앱과 따로 있어 그대로 남습니다.
+
+0.7.0부터는 앱 안 업데이트를 할 때 쓰던 앱이 자동으로 보관됩니다 (설정 › 버전 › 이전 버전 보관함).

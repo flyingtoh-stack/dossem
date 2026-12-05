@@ -4,6 +4,7 @@ pub mod external;
 pub mod extras;
 pub mod filters;
 pub mod ops;
+pub mod publish;
 pub mod updater;
 
 use ops::{AppState, Found, LibraryTree, SheetDoc, SheetRow, TreeNode, R};
@@ -295,14 +296,23 @@ async fn check_update(app: tauri::AppHandle) -> R<updater::UpdateInfo> {
 }
 /// 새 버전 받기 → 확인 → 바꿔치기 → 다시 시작
 #[tauri::command]
-async fn install_update(app: tauri::AppHandle, asset_url: String, sha_url: String) -> R<()> {
+async fn install_update(
+    app: tauri::AppHandle,
+    st: State<'_, AppState>,
+    asset_url: String,
+    sha_url: String,
+) -> R<()> {
     let bundle = updater::current_bundle()
         .ok_or("응용 프로그램 폴더의 글방 v2 앱에서만 업데이트할 수 있습니다")?;
+    // 바꾸기 전에 ① 원고 백업 ② 쓰던 앱을 ‘이전 버전’에 보관
+    st.backup_now()?;
+    let ver = app.package_info().version.to_string();
+    let keep = previous_versions_dir(&st).join(format!("글방 v2 {ver}.app"));
     let work = std::env::temp_dir().join("geulbang-update");
     let b2 = bundle.clone();
     tauri::async_runtime::spawn_blocking(move || -> R<()> {
         let new_app = updater::download_and_unpack(&asset_url, &sha_url, &work)?;
-        updater::swap(&b2, &new_app)
+        updater::swap(&b2, &new_app, Some(&keep))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -313,6 +323,57 @@ async fn install_update(app: tauri::AppHandle, asset_url: String, sha_url: Strin
         .map_err(|e| e.to_string())?;
     app.exit(0);
     Ok(())
+}
+// ---------- 발행 (비밀은 키체인) ----------
+#[tauri::command]
+fn publish_accounts(st: State<AppState>) -> Vec<publish::Account> {
+    st.publish_accounts()
+}
+#[tauri::command]
+fn save_account(
+    st: State<AppState>,
+    account: publish::Account,
+    secret: String,
+) -> R<publish::Account> {
+    st.save_account(account, &secret, &publish::Keychain)
+}
+#[tauri::command]
+fn delete_account(st: State<AppState>, id: String) -> R<()> {
+    st.delete_account(&id, &publish::Keychain)
+}
+#[tauri::command]
+async fn verify_account(app: tauri::AppHandle, id: String) -> R<String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>()
+            .verify_account(&id, &publish::Keychain)
+    })
+    .await
+    .map_err(|x| x.to_string())?
+}
+#[tauri::command]
+async fn publish_sheets(app: tauri::AppHandle, req: publish::PublishReq) -> R<publish::Published> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>().publish(&req, &publish::Keychain)
+    })
+    .await
+    .map_err(|x| x.to_string())?
+}
+
+/// 업데이트 때 보관한 이전 버전 앱들이 있는 곳
+fn previous_versions_dir(st: &AppState) -> std::path::PathBuf {
+    st.data.join("이전 버전")
+}
+/// 이전 버전 보관함을 Finder로 열기
+#[tauri::command]
+fn open_previous_versions(app: tauri::AppHandle, st: State<AppState>) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let d = previous_versions_dir(&st);
+    std::fs::create_dir_all(&d).map_err(|x| x.to_string())?;
+    app.opener()
+        .open_path(d.to_string_lossy(), None::<&str>)
+        .map_err(|x| x.to_string())
 }
 #[tauri::command]
 fn backup_now(st: State<AppState>) -> R<()> {
@@ -402,7 +463,13 @@ pub fn run() {
             templates,
             new_from_template,
             export_file,
-            print_page
+            print_page,
+            open_previous_versions,
+            publish_accounts,
+            save_account,
+            delete_account,
+            verify_account,
+            publish_sheets
         ])
         .build(tauri::generate_context!())
         .expect("글방 v2를 시작하지 못했습니다");
