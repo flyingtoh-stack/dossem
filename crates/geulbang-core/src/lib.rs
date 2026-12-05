@@ -27,6 +27,31 @@ pub struct SheetInfo {
     pub favorite: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<Goal>,
+    /// 시트에 붙인 노트 (본문 밖 메모)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
+    /// 책갈피: 본문 줄 글(앞부분)로 자리를 기억
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bookmarks: Vec<Bookmark>,
+}
+
+/// 시트 노트
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub id: String,
+    pub text: String,
+    pub created: String,
+}
+
+/// 책갈피
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bookmark {
+    pub id: String,
+    pub label: String,
+    /// 그 줄의 글 (찾아갈 때 씀)
+    pub anchor: String,
 }
 
 /// 그룹 정보 (`group.json`)

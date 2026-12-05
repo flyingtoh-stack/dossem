@@ -1306,6 +1306,7 @@ dependencies = [
 name = "geulbang-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "flate2",
  "geulbang-backup",
  "geulbang-core",

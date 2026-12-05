@@ -87,8 +87,8 @@ impl AppState {
                 modified: &info.modified,
                 material: info.material,
                 favorite: info.favorite,
-                notes: count(&dir.join("notes")),
-                images: count(&dir.join("assets")),
+                notes: info.notes.len() + count(&dir.join("files")),
+                images: count(&dir.join("media")),
             };
             if f.matches(&facts, &day) {
                 rows.push(self.row(&dir, info, &text));

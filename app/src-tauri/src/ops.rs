@@ -371,6 +371,8 @@ impl AppState {
             material: false,
             favorite: false,
             goal: None,
+            notes: vec![],
+            bookmarks: vec![],
         };
         let dir = self.lib.save_sheet(&group, &info, text).map_err(e)?;
         let (title, _) = title_and_preview(text, 0);
@@ -580,8 +582,12 @@ impl AppState {
         let Some(goal) = info.goal else {
             return Ok(None);
         };
-        let st = stats(&text);
-        let current = metric_value(goal.metric, &st);
+        Ok(Some(self.make_goal_view(goal, &stats(&text))?))
+    }
+
+    /// 목표 + 지금 통계 → 진행 상태
+    pub(crate) fn make_goal_view(&self, goal: Goal, st: &geulbang_markup::Stats) -> R<GoalView> {
+        let current = metric_value(goal.metric, st);
         let p = goals::progress(&goal, current);
         let written_today = self.history()?.sum(&today(), &today()).max(0) as u32;
         let before = current.saturating_sub(if goal.metric == GoalMetric::Chars {
@@ -590,14 +596,14 @@ impl AppState {
             0
         });
         let daily = goals::daily_target(&goal, &today(), before, current - before);
-        Ok(Some(GoalView {
+        Ok(GoalView {
             current,
             target: goal.target,
             ratio: p.ratio,
             state: p.state,
             daily_left: daily,
             goal,
-        }))
+        })
     }
 
     /// 커서 자리(UTF-16)에서 나누기: 뒷부분이 바로 아래 새 시트로
