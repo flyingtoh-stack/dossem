@@ -4,7 +4,7 @@ import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, search } from '@codemirror/search';
-import { liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, type Highlight, type Fixed, type Stats, type Line } from './markup';
+import { liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, selectionSpaces, type Highlight, type Fixed, type Stats, type Line } from './markup';
 
 export interface EditorPrefs {
   highlight: Highlight;
@@ -177,6 +177,7 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
         linkClick((u) => extra.current.onOpenUrl?.(u)),
         tableView,
         tableArrows,
+        selectionSpaces,
         EditorView.domEventHandlers({
           // 그림 붙여 넣기 → 시트 그림 폴더에 저장하고 ![](경로) 넣기
           paste(e, v) {
@@ -244,11 +245,49 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
 
   useImperativeHandle(handle, () => ({
     wrap(before, after = before) {
+      // 켜고 끄기: 고른 글(또는 커서)이 이미 그 표시 안에 있으면 표시를 지우고, 아니면 감싼다
       const v = view.current;
       if (!v) return;
-      const sel = v.state.selection.main;
-      const inner = v.state.sliceDoc(sel.from, sel.to);
-      v.dispatch({ changes: { from: sel.from, to: sel.to, insert: before + inner + after }, selection: { anchor: sel.from + before.length, head: sel.from + before.length + inner.length } });
+      const st = v.state;
+      const sel = st.selection.main;
+      const line = st.doc.lineAt(sel.from);
+      const lt = line.text;
+      const fromOff = sel.from - line.from;
+      const toOff = Math.min(sel.to, line.to) - line.from;
+      const bl = before.length;
+      const al = after.length;
+      const inner = st.sliceDoc(sel.from, sel.to);
+      // ① 고른 글 자체가 표시를 품고 있음: **글** → 글
+      if (inner.length >= bl + al && inner.startsWith(before) && inner.endsWith(after) && !inner.slice(bl, inner.length - al).includes(before)) {
+        const body = inner.slice(bl, inner.length - al);
+        v.dispatch({ changes: { from: sel.from, to: sel.to, insert: body }, selection: { anchor: sel.from, head: sel.from + body.length } });
+        v.focus();
+        return;
+      }
+      // ② 커서·고른 글을 둘러싼 같은 표시 찾기 (같은 줄 안)
+      const i = lt.lastIndexOf(before, Math.max(0, fromOff - bl));
+      const j = lt.indexOf(after, toOff);
+      if (i >= 0 && j >= 0 && i + bl <= fromOff && j >= toOff) {
+        const between = lt.slice(i + bl, j);
+        const sameMark = before === after && between.includes(before);
+        // '*' 하나짜리 기울임과 '**' 굵게가 섞이지 않게
+        const glued = before.length === 1 && (lt[i - 1] === before || lt[j + al] === after);
+        if (!sameMark && !glued) {
+          const a = line.from + i;
+          const b = line.from + j;
+          v.dispatch({
+            changes: [
+              { from: a, to: a + bl, insert: '' },
+              { from: b, to: b + al, insert: '' },
+            ],
+            selection: { anchor: sel.from - bl, head: sel.to - bl },
+          });
+          v.focus();
+          return;
+        }
+      }
+      // ③ 감싸기 (고른 글이 없으면 빈 표시 쌍 사이에 커서)
+      v.dispatch({ changes: { from: sel.from, to: sel.to, insert: before + inner + after }, selection: { anchor: sel.from + bl, head: sel.from + bl + inner.length } });
       v.focus();
     },
     insert(t) {
