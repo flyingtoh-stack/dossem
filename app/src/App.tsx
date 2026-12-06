@@ -16,6 +16,7 @@ import {
   ToolbarSettings,
   THEMES,
   BackupDialog,
+  FontPop,
   applyTheme,
   type ThemeColors,
 } from "./Manage";
@@ -155,6 +156,9 @@ const FONTS = {
   serif: "'Noto Serif KR', 'AppleMyungjo', 'Nanum Myeongjo', serif",
   sans: "-apple-system, 'Apple SD Gothic Neo', 'Pretendard', 'Noto Sans KR', sans-serif",
   mono: "ui-monospace, 'SF Mono', Menlo, 'D2Coding', monospace",
+  /** 경기천년체 — 앱에 들어 있음 (styles.css @font-face) */
+  ggbatang: "'GyeonggiBatang', '경기천년바탕', 'Noto Serif KR', 'AppleMyungjo', serif",
+  ggtitle: "'GyeonggiTitleM', '경기천년제목', -apple-system, 'Apple SD Gothic Neo', sans-serif",
 };
 
 /** 글꼴 설정 → CSS (설치된 글꼴이면 그 글꼴 먼저, 없으면 명조로) */
@@ -330,13 +334,15 @@ export function App() {
   const [sysFonts, setSysFonts] = useState<
     { label: string; family: string }[] | null
   >(null);
+  /** 도구 막대 글꼴 창 (열린 자리 x) */
+  const [fontPop, setFontPop] = useState<number | null>(null);
   useEffect(() => {
-    if (settings && !sysFonts)
+    if ((settings || fontPop !== null) && !sysFonts)
       void api
         .installedFonts()
         .then(setSysFonts)
         .catch(() => setSysFonts([]));
-  }, [settings, sysFonts]);
+  }, [settings, sysFonts, fontPop]);
   // 마크다운 폴더에서 펼친 하위 폴더 (처음엔 모두 접힘)
   const [openDirs, setOpenDirs] = useState<Record<string, boolean>>(() => {
     try {
@@ -2916,8 +2922,26 @@ export function App() {
                 ✦
               </button>
             )}
-            {(tb("bold") || tb("italic") || tb("link") || tb("markup")) && (
+            {(tb("font") ||
+              tb("bold") ||
+              tb("italic") ||
+              tb("link") ||
+              tb("markup")) && (
               <span className="tgroup">
+                {tb("font") && (
+                  <button
+                    className={`font-btn${fontPop !== null ? " on" : ""}`}
+                    title="글꼴 · 크기 · 줄 높이"
+                    onClick={(e) => {
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setFontPop((x) =>
+                        x === null ? r.left + r.width / 2 : null,
+                      );
+                    }}
+                  >
+                    가
+                  </button>
+                )}
                 {tb("bold") && (
                   <button
                     title="굵게 (⌘B)"
@@ -3690,6 +3714,8 @@ export function App() {
                   <option value="serif">명조 (바탕)</option>
                   <option value="sans">고딕</option>
                   <option value="mono">고정폭</option>
+                  <option value="ggbatang">경기천년바탕</option>
+                  <option value="ggtitle">경기천년제목</option>
                 </optgroup>
                 <optgroup
                   label={
@@ -4350,6 +4376,19 @@ export function App() {
           onClose={() => setKwOpen(false)}
           onChanged={() => void reloadRows()}
           say={say}
+        />
+      )}
+      {fontPop !== null && (
+        <FontPop
+          x={fontPop}
+          font={prefs.font}
+          size={prefs.fontSize}
+          lineHeight={prefs.lineHeight}
+          lineWidth={prefs.lineWidth}
+          fonts={sysFonts}
+          fontCss={fontCss}
+          onChange={(p) => setPrefs((old) => ({ ...old, ...p }))}
+          onClose={() => setFontPop(null)}
         />
       )}
       {bkOpen && (
