@@ -737,3 +737,34 @@ html.img-gray .gb-imgprev img, html.img-gray .gb-imgprev video { filter: graysca
 /* 손쉬운 사용: 키보드로 옮겨 다닐 때 어디 있는지 보이게 */
 button:focus-visible, a:focus-visible, select:focus-visible, [role="button"]:focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+
+/* 설정 탭 */
+.s-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: -4px 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); position: sticky; top: -18px; background: var(--bg); z-index: 2; padding-top: 6px; }
+.s-tabs button { border: 0; background: none; color: var(--muted); padding: 5px 11px; border-radius: 7px; font-size: 13px; cursor: pointer; }
+.s-tabs button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.s-tabs button:hover:not(.on) { background: color-mix(in srgb, var(--text) 6%, transparent); }
+[data-settings] { width: min(640px, calc(100vw - 32px)); min-height: 420px; }
+
+/* 내보내기 창 (형식 탭 · 왼쪽 옵션 · 오른쪽 미리보기) */
+.panel.export-panel { width: min(980px, calc(100vw - 32px)); padding: 16px 20px 16px; display: flex; flex-direction: column; }
+.ex-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+.ex-head h2 { margin: 0; }
+.ex-formats { display: flex; flex-wrap: wrap; gap: 2px; background: color-mix(in srgb, var(--text) 6%, var(--bg)); border-radius: 9px; padding: 3px; }
+.ex-formats button { border: 0; background: none; color: var(--text); padding: 5px 11px; border-radius: 7px; font-size: 12.5px; cursor: pointer; }
+.ex-formats button.on { background: var(--bg); color: var(--accent); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
+.ex-body { display: grid; grid-template-columns: 250px 1fr; gap: 18px; min-height: 0; }
+.ex-left h3 { margin: 4px 0 6px !important; }
+.ex-left label { margin: 4px 0 !important; font-size: 13px; }
+.ex-left .grow-input { width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--list); color: var(--text); font: inherit; }
+.ex-style { display: flex; gap: 6px; margin: 4px 0 8px; flex-wrap: wrap; }
+.ex-style select { flex: 1; min-width: 0; }
+.ex-style button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 7px; background: none; color: var(--text); font-size: 12.5px; cursor: pointer; }
+.ex-right { min-width: 0; }
+.ex-right .pv-pages { height: min(56vh, 520px); margin: 0; }
+.pv-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.pv-bar button { padding: 3px 10px; border: 1px solid var(--line); border-radius: 7px; background: none; color: var(--text); font-size: 12px; cursor: pointer; }
+.pv-bar button.on { border-color: var(--accent); color: var(--accent); }
+.pv-text { height: min(56vh, 520px); overflow: auto; margin: 0; padding: 14px 16px; background: color-mix(in srgb, var(--text) 4%, var(--bg)); border-radius: 8px; font: 12.5px/1.6 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+.ex-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.ex-foot .grow { flex: 1; }
+@media (max-width: 760px) { .ex-body { grid-template-columns: 1fr; } }
