@@ -39,6 +39,36 @@ fn utf16_map(text: &str) -> Vec<usize> {
     map
 }
 
+/// 한 구간의 글자 마크업 — 굵게·기울임·표시·지움·링크 글 안쪽도 다시 읽는다 (`**_굵은 기울임_**`)
+fn spans_in(text: &str, from: usize, to: usize, m: &[usize], out: &mut Vec<Span>, depth: u8) {
+    use geulbang_markup::InlineKind as K;
+    for x in parse_inline(&text[from..to]) {
+        out.push(Span {
+            k: format!("{:?}", x.kind).to_lowercase(),
+            s: m[from + x.start],
+            e: m[from + x.end],
+            ts: m[from + x.text_start],
+            te: m[from + x.text_end],
+            xs: x.extra.map(|(a, _)| m[from + a]),
+            xe: x.extra.map(|(_, z)| m[from + z]),
+        });
+        let nest = matches!(
+            x.kind,
+            K::Strong | K::Emphasis | K::Mark | K::Delete | K::Link
+        );
+        if nest && depth < 3 && x.text_end > x.text_start {
+            spans_in(
+                text,
+                from + x.text_start,
+                from + x.text_end,
+                m,
+                out,
+                depth + 1,
+            );
+        }
+    }
+}
+
 /// 문서 전체 해석: 줄마다 종류와 글자 마크업
 #[wasm_bindgen]
 pub fn analyze(text: &str) -> String {
@@ -55,20 +85,9 @@ pub fn analyze(text: &str) -> String {
             let inl = if code {
                 vec![]
             } else {
-                let line = &text[b.content_start..b.end];
-                let o = b.content_start;
-                parse_inline(line)
-                    .into_iter()
-                    .map(|x| Span {
-                        k: format!("{:?}", x.kind).to_lowercase(),
-                        s: m[o + x.start],
-                        e: m[o + x.end],
-                        ts: m[o + x.text_start],
-                        te: m[o + x.text_end],
-                        xs: x.extra.map(|(a, _)| m[o + a]),
-                        xe: x.extra.map(|(_, z)| m[o + z]),
-                    })
-                    .collect()
+                let mut out = Vec::new();
+                spans_in(text, b.content_start, b.end, &m, &mut out, 0);
+                out
             };
             Line {
                 k: b.kind,

@@ -334,18 +334,67 @@ impl AppState {
         Ok(s(&to))
     }
 
-    /// 파일 열기: 그 파일이 있는 폴더를 외부 폴더로 붙이고 파일 경로를 돌려준다
+    fn opened_file(&self) -> PathBuf {
+        self.data.join("opened-files.json")
+    }
+
+    /// ‘파일 열기’에 모인 파일들 (새로 연 것이 위)
+    pub fn opened_files(&self) -> Vec<String> {
+        std::fs::read(self.opened_file())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn write_opened(&self, list: &[String]) -> R<()> {
+        geulbang_store::write_atomic(
+            &self.opened_file(),
+            serde_json::to_string(list).map_err(e)?.as_bytes(),
+        )
+        .map_err(e)
+    }
+
+    /// 파일 열기: 폴더째 붙이지 않고 그 파일 하나만 ‘파일 열기’ 목록 맨 위에 둔다 (Ulysses 방식)
     pub fn open_file(&self, file: &str) -> R<String> {
         let p = Path::new(file);
         if !is_text_file(p) {
             return Err("마크다운(.md)·텍스트(.txt) 파일만 열 수 있습니다".into());
         }
-        let folder = p.parent().ok_or("잘못된 파일")?;
-        let covered = self.external_folders().iter().any(|f| p.starts_with(f));
-        if !covered {
-            self.add_external(&s(folder))?;
-        }
+        let mut list: Vec<String> = self
+            .opened_files()
+            .into_iter()
+            .filter(|x| x != file)
+            .collect();
+        list.insert(0, file.to_string());
+        list.truncate(200);
+        self.write_opened(&list)?;
+        self.reindex()?;
         Ok(file.into())
+    }
+
+    /// ‘파일 열기’ 목록에서 빼기 (파일은 그대로)
+    pub fn close_file(&self, file: &str) -> R<()> {
+        let list: Vec<String> = self
+            .opened_files()
+            .into_iter()
+            .filter(|x| x != file)
+            .collect();
+        self.write_opened(&list)
+    }
+
+    /// ‘파일 열기’ 목록의 줄들 (없어진 파일은 빼고)
+    pub fn opened_rows(&self) -> R<Vec<SheetRow>> {
+        let mut rows = Vec::new();
+        for f in self.opened_files() {
+            let p = Path::new(&f);
+            if !p.is_file() {
+                continue;
+            }
+            if let Ok(doc) = self.load_file(&f) {
+                rows.push(self.row(p, doc.info, &doc.text));
+            }
+        }
+        Ok(rows)
     }
 
     /// 외부 파일 → 라이브러리 문서함으로 복사해 가져오기
@@ -485,9 +534,17 @@ mod tests {
         std::fs::write(docs.join("메모.md"), "\u{feff}# 메모\r\n첫 줄").unwrap();
         std::fs::write(docs.join("소설/1장.md"), "# 1장").unwrap();
         std::fs::write(docs.join("그림.png"), "x").unwrap();
-        // 파일 열기 → 폴더가 붙음
+        // 파일 열기 → 폴더는 붙지 않고 ‘파일 열기’ 목록에만
         let f = s(&docs.join("메모.md"));
         st.open_file(&f).unwrap();
+        assert!(st.external_folders().is_empty());
+        assert_eq!(st.opened_files(), vec![f.clone()]);
+        assert_eq!(st.opened_rows().unwrap()[0].title, "메모");
+        assert!(st.quick_open("메모").unwrap().iter().any(|x| x.path == f));
+        st.close_file(&f).unwrap();
+        assert!(st.opened_rows().unwrap().is_empty());
+        // 폴더 붙이기
+        st.add_external(&s(&docs)).unwrap();
         assert_eq!(st.external_folders(), vec![s(&docs)]);
         let tree = st.external_tree();
         assert_eq!(tree[0].children[0].name, "소설");

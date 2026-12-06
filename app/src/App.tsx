@@ -79,8 +79,13 @@ type Place =
       fav?: boolean;
     }
   | { kind: "trash"; path: string; name: string }
+  /** Ulysses ‘파일 열기’: 따로 연 .md 파일들 */
+  | { kind: "opened"; path: string; name: string }
   | { kind: "external"; path: string; name: string; deep?: boolean }
   | { kind: "filter"; path: string; name: string };
+
+/** ‘파일 열기’ 자리 표시 */
+const OPENED = "opened:";
 
 /** 새 창에서 연 시트 (없으면 주 창) */
 const SOLO = new URLSearchParams(location.search).get("sheet");
@@ -543,7 +548,9 @@ export function App() {
             ? await api.listFiles(p.path, !!p.deep)
             : p.kind === "filter"
               ? await api.runFilter(p.path)
-              : await api.listSheets(p.path, p.kind === "group" && !!p.deep);
+              : p.kind === "opened"
+                ? await api.openedRows()
+                : await api.listSheets(p.path, p.kind === "group" && !!p.deep);
       setRows(p.kind === "group" && p.fav ? list.filter((r) => r.favorite) : list);
     },
     [place],
@@ -694,13 +701,11 @@ export function App() {
   const openExternalFile = async (file: string) => {
     try {
       await api.openFile(file);
-      await reloadTree();
-      const dir = file.replace(/[/\\][^/\\]+$/, "");
-      setPlace({
-        kind: "external",
-        path: dir,
-        name: dir.split(/[/\\]/).pop() ?? dir,
-      });
+      // Ulysses처럼: 라이브러리 맨 위 ‘파일 열기’를 고르고 그 목록에 이 파일이 보이게 (프로젝트 안에 있었으면 밖으로)
+      setProject(null);
+      const p: Place = { kind: "opened", path: OPENED, name: "파일 열기" };
+      setPlace(p);
+      await reloadRows(p);
       await open(file);
     } catch (e) {
       say(String(e));
@@ -738,6 +743,19 @@ export function App() {
   }, []);
 
   const newSheet = async () => {
+    if (place?.kind === "opened" && tree) {
+      // 파일 열기에서 ⌘N → 문서함에 새 시트
+      const p: Place = { kind: "group", path: tree.inbox, name: "문서함" };
+      setPlace(p);
+      await editor.current?.flush();
+      const r = await api.newSheet(tree.inbox);
+      await reloadRows(p);
+      void reloadTree();
+      if (current) back.current.push(current.path);
+      setCurrent({ path: r.path, text: "" });
+      setDocInfo({ id: r.id, created: r.created, modified: r.modified });
+      return;
+    }
     if (!place || place.kind === "trash" || place.kind === "filter")
       return say(
         "그룹을 먼저 고르세요 (필터·휴지통에는 새 시트를 만들 수 없음)",
@@ -810,6 +828,8 @@ export function App() {
 
   const openFiles = async () => {
     const fs = await api.pickFiles();
+    // 여러 개를 골라도 모두 ‘파일 열기’에 넣고 첫 파일을 연다
+    for (const f of fs.slice(1).reverse()) await api.openFile(f).catch(() => "");
     if (fs.length) await openExternalFile(fs[0]);
   };
 
@@ -2370,8 +2390,29 @@ export function App() {
             </>
           ) : (
             <div className="lib-sections">
+              <div className="lib-sec" style={{ order: -1 }}>
+                <button
+                  className={`row opened-row${place?.kind === "opened" ? " sel" : ""}`}
+                  title="따로 연 마크다운 파일들 (⇧⌘O로 열기)"
+                  onClick={() =>
+                    pick({ kind: "opened", path: OPENED, name: "파일 열기" })
+                  }
+                >
+                  <Ico name="open" />
+                  <span className="nm">파일 열기</span>
+                </button>
+              </div>
               <div className="lib-sec" style={{ order: secOrder("memo") }}>
               <Section id="memo" title="메모">
+                <button
+                  className={`row${place?.kind === "filter" && place.path === "builtin:all" ? " sel" : ""}`}
+                  onClick={() =>
+                    pick({ kind: "filter", path: "builtin:all", name: "모두" })
+                  }
+                >
+                  <Ico name="sheets" />
+                  <span className="nm">모두</span>
+                </button>
                 <button
                   className={`row${place?.path === tree.inbox ? " sel" : ""}`}
                   data-drop="box"
@@ -2504,14 +2545,6 @@ export function App() {
                 }
               >
                 <Tree nodes={ext} depth={0} kind="external" />
-                <button
-                  className="row add"
-                  onClick={() => void openFiles()}
-                  title="파일 열기 (⇧⌘O)"
-                >
-                  <Ico name="open" />
-                  <span className="nm">파일 열기…</span>
-                </button>
                 {!ext.length && (
                   <button className="row add" onClick={() => void addFolder()}>
                     <Ico name="folder" />
@@ -2542,7 +2575,6 @@ export function App() {
                 }
               >
                 {[
-                  { id: "builtin:all", name: "모든 시트" },
                   { id: RECENT_FILTER, name: "최근 7일" },
                   { id: FAVORITES_FILTER, name: "즐겨찾기" },
                   ...filters,
@@ -2566,6 +2598,21 @@ export function App() {
                     <span className="nm">{f.name}</span>
                   </button>
                 ))}
+                <button
+                  className={`row${place?.kind === "trash" ? " sel" : ""}`}
+                  title="휴지통 (시트를 끌어 놓으면 지움)"
+                  data-drop="box"
+                  data-path={tree.trash}
+                  onClick={() =>
+                    pick({ kind: "trash", path: tree.trash, name: "휴지통" })
+                  }
+                >
+                  <Ico name="trash" />
+                  <span className="nm">휴지통</span>
+                  {tree.trashCount > 0 && (
+                    <span className="count">{tree.trashCount}</span>
+                  )}
+                </button>
               </Section>
               </div>
               <div className="lib-sec" style={{ order: 99 }}><Todo name="iCloud 동기화" onTodo={todo}>
@@ -2578,17 +2625,6 @@ export function App() {
           )}
 
           <div className="lib-foot">
-            <button
-              title="휴지통 (시트를 끌어 놓으면 지움)"
-              data-drop="box"
-              data-path={tree.trash}
-              className={place?.kind === "trash" ? "on" : ""}
-              onClick={() =>
-                pick({ kind: "trash", path: tree.trash, name: "휴지통" })
-              }
-            >
-              <Ico name="trash" size={18} />
-            </button>
             <button title="설정 (⌘,)" onClick={() => setSettings(true)}>
               <Ico name="gear" size={18} />
             </button>
@@ -2807,6 +2843,33 @@ export function App() {
                   setCtx({ x: e.clientX, y: e.clientY, row: r });
                 }}
               >
+                {place?.kind === "opened" ? (
+                  <>
+                    {/* Ulysses ‘파일 열기’: 파일 이름 한 줄 + 어디 있는 파일인지 */}
+                    <b className="fname" title={r.path}>
+                      {r.path.split(/[/\\]/).pop()}
+                    </b>
+                    <span className="fdir" title={r.path}>
+                      {r.path
+                        .replace(/[/\\][^/\\]+$/, "")
+                        .replace(/^\/Users\/[^/]+/, "~")}
+                    </span>
+                    <span
+                      className="fclose"
+                      title="‘파일 열기’에서 빼기 (파일은 그대로)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void api.closeFile(r.path).then(() => {
+                          if (current?.path === r.path) setCurrent(null);
+                          void reloadRows();
+                        });
+                      }}
+                    >
+                      ✕
+                    </span>
+                  </>
+                ) : (
+                  <>
                 <b>{r.title || "(빈 시트)"}</b>
                 {r.preview && <span className="pv">{r.preview}</span>}
                 <span className="meta">
@@ -2819,6 +2882,8 @@ export function App() {
                     <i key={k}>{k}</i>
                   ))}
                 </span>
+                  </>
+                )}
                 {place?.kind === "trash" && (
                   <span
                     className="restore"
@@ -2845,7 +2910,9 @@ export function App() {
               <p className="empty">
                 {place?.kind === "trash"
                   ? "휴지통이 비었습니다"
-                  : place?.kind === "external"
+                  : place?.kind === "opened"
+                    ? "연 파일이 없습니다 — ⇧⌘O 로 마크다운 파일 열기"
+                    : place?.kind === "external"
                     ? ".md 파일이 없습니다 — ⌘N 으로 새 글"
                     : "시트 없음 — ⌘N 으로 새 시트"}
               </p>
@@ -3422,7 +3489,7 @@ export function App() {
             {dashTab === "outline" && (
               <>
                 {extras && (
-                  <DashSection title="책갈피">
+                  <DashSection title="책갈피" hide={prefs.dashParts.bookmarks === false}>
                     <BookmarksBox
                       path={current.path}
                       x={extras}
@@ -3433,7 +3500,7 @@ export function App() {
                     />
                   </DashSection>
                 )}
-                <DashSection title="유입 링크">
+                <DashSection title="유입 링크" hide={prefs.dashParts.backlinks === false}>
                   <BacklinksBox
                     path={current.path}
                     onOpen={(p) => void open(p)}
@@ -3442,7 +3509,7 @@ export function App() {
                     이 글 링크 복사
                   </button>
                 </DashSection>
-                <DashSection title="표">
+                <DashSection title="표" hide={prefs.dashParts.tables === false}>
                   <ItemList
                     items={items.tables}
                     onGo={(a) => editor.current?.goto(a)}
@@ -3479,7 +3546,7 @@ export function App() {
               </DashSection>
             )}
             {dashTab === "media" && extras && (
-              <DashSection title="첨부파일">
+              <DashSection title="첨부파일" hide={prefs.dashParts.attachments === false}>
                 <AttachBox
                   path={current.path}
                   x={extras}
@@ -3505,7 +3572,7 @@ export function App() {
             {(dashTab === "notes" ||
               (dashTab === "overview" && !!extras?.notes.length)) &&
               extras && (
-                <DashSection title="노트">
+                <DashSection title="노트" hide={prefs.dashParts.notes === false}>
                   <NotesBox path={current.path} x={extras} setX={setExtras} />
                 </DashSection>
               )}
@@ -3549,12 +3616,21 @@ export function App() {
                   ["footnotes", "각주"],
                   ["media", "미디어"],
                   ["annotations", "주석"],
+                  ["backlinks", "유입 링크"],
+                  ["bookmarks", "책갈피"],
+                  ["tables", "표"],
+                  ["notes", "노트"],
+                  ["attachments", "첨부파일"],
                 ] as const
               ).map(([k, l]) => (
                 <label key={k}>
                   <input
                     type="checkbox"
-                    checked={!!prefs.dashParts[k]}
+                    checked={
+                      ["backlinks", "bookmarks", "tables", "notes", "attachments"].includes(k)
+                        ? prefs.dashParts[k] !== false
+                        : !!prefs.dashParts[k]
+                    }
                     onChange={(e) =>
                       setPrefs({
                         ...prefs,
@@ -3566,11 +3642,6 @@ export function App() {
                     }
                   />{" "}
                   {l}
-                </label>
-              ))}
-              {["유입 링크", "책갈피", "표", "노트", "첨부파일"].map((l) => (
-                <label key={l} className="todo-label" onClick={() => todo(l)}>
-                  <input type="checkbox" disabled /> {l} <small>준비 중</small>
                 </label>
               ))}
             </div>
@@ -4514,11 +4585,15 @@ function DashSection({
   title,
   children,
   action,
+  hide,
 }: {
   title: string;
   children: ReactNode;
   action?: ReactNode;
+  /** 대시보드 › 보일 칸에서 끈 칸 */
+  hide?: boolean;
 }) {
+  if (hide) return null;
   return (
     <section className="dsec">
       <div className="dsec-title">

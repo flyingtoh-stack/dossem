@@ -4,7 +4,7 @@ import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, search, openSearchPanel } from '@codemirror/search';
-import { liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, selectionSpaces, type Highlight, type Fixed, type Stats, type Line } from './markup';
+import { parse, liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, selectionSpaces, type Highlight, type Fixed, type Stats, type Line } from './markup';
 import { paragraphNumbers } from './paragraphs';
 import { codeHighlight, htmlHasFormatting, htmlToMarkdown, mathView, type MarkSet } from './rich';
 
@@ -321,27 +321,25 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
         v.focus();
         return;
       }
-      // ② 커서·고른 글을 둘러싼 같은 표시 찾기 (같은 줄 안)
-      const i = lt.lastIndexOf(before, Math.max(0, fromOff - bl));
-      const j = lt.indexOf(after, toOff);
-      if (i >= 0 && j >= 0 && i + bl <= fromOff && j >= toOff) {
-        const between = lt.slice(i + bl, j);
-        const sameMark = before === after && between.includes(before);
-        // '*' 하나짜리 기울임과 '**' 굵게가 섞이지 않게
-        const glued = before.length === 1 && (lt[i - 1] === before || lt[j + al] === after);
-        if (!sameMark && !glued) {
-          const a = line.from + i;
-          const b = line.from + j;
-          v.dispatch({
-            changes: [
-              { from: a, to: a + bl, insert: '' },
-              { from: b, to: b + al, insert: '' },
-            ],
-            selection: { anchor: sel.from - bl, head: sel.to - bl },
-          });
-          v.focus();
-          return;
-        }
+      // ② 커서·고른 글을 둘러싼 같은 표시 찾기 — 마크업 분석으로 ‘진짜 그 표시’인 구간만 (파일 이름의 _ 같은 것은 건드리지 않음)
+      const spans: { s: number; e: number; ts: number; te: number }[] = [];
+      const walk = (xs: { s: number; e: number; ts: number; te: number; i?: unknown }[]) => xs.forEach((x) => (spans.push(x), Array.isArray(x.i) && walk(x.i as typeof xs)));
+      for (const ln of parse(lt)) walk(ln.i);
+      const hit = spans
+        .filter((x) => x.s <= fromOff && x.e >= toOff && x.ts === x.s + bl && x.te === x.e - al && lt.startsWith(before, x.s) && lt.slice(x.e - al, x.e) === after)
+        .sort((p, q) => p.e - p.s - (q.e - q.s))[0];
+      if (hit) {
+        const a = line.from + hit.s;
+        const b = line.from + hit.te;
+        v.dispatch({
+          changes: [
+            { from: a, to: a + bl, insert: '' },
+            { from: b, to: b + al, insert: '' },
+          ],
+          selection: { anchor: Math.max(a, sel.from - bl), head: Math.max(a, Math.min(sel.to, b) - bl) },
+        });
+        v.focus();
+        return;
       }
       // ③ 감싸기 (고른 글이 없으면 빈 표시 쌍 사이에 커서)
       v.dispatch({ changes: { from: sel.from, to: sel.to, insert: before + inner + after }, selection: { anchor: sel.from + bl, head: sel.from + bl + inner.length } });

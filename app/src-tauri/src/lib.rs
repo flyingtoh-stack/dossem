@@ -168,6 +168,14 @@ fn open_file(st: State<AppState>, path: String) -> R<String> {
     st.open_file(&path)
 }
 #[tauri::command]
+fn close_file(st: State<AppState>, path: String) -> R<()> {
+    st.close_file(&path)
+}
+#[tauri::command]
+fn opened_rows(st: State<AppState>) -> R<Vec<SheetRow>> {
+    st.opened_rows()
+}
+#[tauri::command]
 fn import_to_inbox(st: State<AppState>, path: String) -> R<SheetRow> {
     st.import_to_inbox(&path)
 }
@@ -669,6 +677,8 @@ pub fn run() {
             new_file,
             trash_file,
             open_file,
+            close_file,
+            opened_rows,
             import_to_inbox,
             list_filters,
             save_filter,
