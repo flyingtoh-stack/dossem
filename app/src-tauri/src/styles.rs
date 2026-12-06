@@ -65,6 +65,16 @@ impl AppState {
     }
 
     /// 인쇄(PDF)용 CSS — 인쇄 칸 안에만
+    /// 쪽 나누기(paged.js)용: 쪽 꾸밈 + 본문 꾸밈(.pagedjs_pages 안)
+    pub fn page_css(&self, id: &str, title: &str, author: &str) -> String {
+        let s = self.export_style(id);
+        format!(
+            "{}{}",
+            geulbang_export::style::page_css(&s, title, author),
+            geulbang_export::style::css(&s, ".pagedjs_pages")
+        )
+    }
+
     pub fn print_css(&self, id: &str) -> String {
         let s = self.export_style(id);
         format!(

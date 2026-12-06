@@ -375,6 +375,10 @@ fn print_css(st: State<AppState>, style: String) -> String {
     st.print_css(&style)
 }
 #[tauri::command]
+fn page_css(st: State<AppState>, style: String, title: String, author: String) -> String {
+    st.page_css(&style, &title, &author)
+}
+#[tauri::command]
 fn print_page(window: tauri::WebviewWindow) -> R<()> {
     window.print().map_err(|x| x.to_string())
 }
@@ -627,6 +631,7 @@ pub fn run() {
             templates,
             new_from_template,
             export_file,
+            page_css,
             print_page,
             open_previous_versions,
             publish_accounts,

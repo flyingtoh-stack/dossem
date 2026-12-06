@@ -1,6 +1,6 @@
 // 앱 두뇌(Rust) 부르기. Tauri 안이면 진짜 명령, 브라우저 미리보기면 메모리 흉내(시험·화면 확인용).
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { renderMathIn } from "./rich";
+import { renderPages } from "./paged";
 
 export interface TreeNode {
   path: string;
@@ -130,6 +130,13 @@ export interface ExportStyle {
   centerHeadings: boolean;
   margin: number;
   builtin: boolean;
+  /** 용지 A4·A5·B5·letter */
+  paper?: string;
+  /** 머리글 ({제목}·{저자}) */
+  header?: string;
+  pageNumbers?: boolean;
+  /** 양면 인쇄 (안쪽 여백 넓게) */
+  mirror?: boolean;
 }
 export type PublishKind = "wordPress" | "ghost" | "microBlog";
 /** 교정 결과 한 가지 */
@@ -214,7 +221,7 @@ export interface Api {
   /** DOCX·ePub: 저장할 곳을 묻고 파일로 (취소하면 false) */
   exportFile(
     paths: string[],
-    format: "docx" | "epub",
+    format: "docx" | "epub" | "rtf" | "textpack",
     title: string,
     style?: string,
     author?: string,
@@ -224,7 +231,9 @@ export interface Api {
   deleteExportStyle(id: string): Promise<void>;
   styleCss(style: ExportStyle, scope: string): Promise<string>;
   /** HTML을 인쇄 창으로 (Mac: ‘PDF로 저장’) */
-  printHtml(html: string, style?: string): Promise<void>;
+  printHtml(html: string, style?: string, title?: string, author?: string): Promise<void>;
+  /** 쪽 꾸밈(paged.js): 용지·여백·머리글·쪽 번호 + 본문 */
+  pageCss(style: string, title: string, author: string): Promise<string>;
   saveFileAs(
     content: string,
     defaultName: string,
@@ -341,6 +350,23 @@ function setPrintStyle(css: string) {
   el.textContent = css;
 }
 
+/** 그림 경로(절대 경로)를 화면에서 읽을 주소로 */
+export function withAssetSrc(html: string, src: (abs: string) => string) {
+  return html.replace(/<img src="(\/[^"]+)"/g, (_, p: string) => `<img src="${src(p.replace(/&amp;/g, "&"))}"`);
+}
+export const assetSrc = (p: string) => (inTauri ? convertFileSrc(p) : p);
+
+/** 쪽 나눈 인쇄 칸 (화면에는 안 보이고 인쇄할 때만) */
+function pagedRoot() {
+  let el = document.getElementById("paged-root");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "paged-root";
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
 /** 인쇄용 칸 채우기 (화면에는 안 보이고 인쇄할 때만 나옴) */
 function fillPrintRoot(html: string, src: (abs: string) => string) {
   let el = document.getElementById("print-root");
@@ -426,7 +452,7 @@ const tauriApi: Api = {
       defaultPath: `${title}.${format}`,
       filters: [
         {
-          name: format === "docx" ? "Word 문서" : "ePub 전자책",
+          name: ({ docx: "Word 문서", epub: "ePub 전자책", rtf: "RTF 서식 있는 글", textpack: "TextBundle" } as Record<string, string>)[format] ?? format,
           extensions: [format],
         },
       ],
@@ -442,21 +468,15 @@ const tauriApi: Api = {
     });
     return true;
   },
-  printHtml: async (html, style) => {
-    setPrintStyle(await invoke<string>("print_css", { style: style ?? "" }));
-    fillPrintRoot(html, (p) => convertFileSrc(p));
-    renderMathIn(document.getElementById("print-root")!);
-    // 그림이 다 읽힌 뒤 인쇄
-    await Promise.all(
-      [...document.querySelectorAll<HTMLImageElement>("#print-root img")].map(
-        (i) =>
-          i.complete
-            ? null
-            : new Promise((r) => ((i.onload = r), (i.onerror = r))),
-      ),
-    );
+  printHtml: async (html, style, title, author) => {
+    // 쪽 나누기(paged.js)로 실제 쪽 모양 그대로 — 머리글·쪽 번호·양면·용지
+    const css = await invoke<string>("page_css", { style: style ?? "", title: title ?? "", author: author ?? "" });
+    setPrintStyle("");
+    fillPrintRoot("", (p) => p);
+    await renderPages(withAssetSrc(html, (p) => convertFileSrc(p)), css, pagedRoot());
     await invoke("print_page");
   },
+  pageCss: (style, title, author) => invoke("page_css", { style, title, author }),
   setGoal: (path, goal) => invoke("set_goal", { path, goal }),
   goalView: (path) => invoke("goal_view", { path }),
   splitSheet: (path, at) => invoke("split_sheet", { path, at }),
@@ -896,10 +916,12 @@ function memoryApi(): Api {
     styleCss: async (s, scope) =>
       `${scope}{font-family:${s.font === "sans" ? "sans-serif" : s.font === "mono" ? "monospace" : "serif"};font-size:${s.size}pt;line-height:${s.lineHeight};text-align:${s.justify ? "justify" : "left"}}${scope} p{margin:0 0 ${s.paraGap}em;text-indent:${s.indent}em}${scope} h1,${scope} h2{text-align:${s.centerHeadings ? "center" : "left"}}`,
     printHtml: async (html) => {
-      fillPrintRoot(html, (p) => p);
-      renderMathIn(document.getElementById("print-root")!);
+      setPrintStyle("");
+      fillPrintRoot("", (p) => p);
+      await renderPages(html, "@page{size:210mm 297mm;margin:25mm;@bottom-center{content:counter(page)}}", pagedRoot());
       window.print();
     },
+    pageCss: async () => "@page{size:210mm 297mm;margin:25mm;@bottom-center{content:counter(page)}}",
     saveFileAs: async () => true,
     setGoal: async (p, goal) => {
       goals.set(p, goal);

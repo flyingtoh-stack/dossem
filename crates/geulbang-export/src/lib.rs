@@ -9,10 +9,14 @@ use geulbang_markup::{
 
 mod docx;
 mod epub;
+mod rtf;
 pub mod style;
+mod textbundle;
 pub use docx::docx;
 pub use epub::epub;
+pub use rtf::rtf;
 pub use style::{default_style, presets, ExportStyle, Font};
+pub use textbundle::textpack;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -399,6 +403,32 @@ pub(crate) fn to_html(src: &str) -> String {
         }
         match &b.kind {
             BlockKind::Empty | BlockKind::CommentBlock => {}
+            // $$ … $$ 수식 덩어리 (한 줄 또는 여러 줄)
+            BlockKind::Paragraph if body.trim().starts_with("$$") => {
+                let t = body.trim();
+                let tex = if t.len() > 4 && t.ends_with("$$") {
+                    Some(t[2..t.len() - 2].to_string())
+                } else if t == "$$" {
+                    blocks[idx + 1..]
+                        .iter()
+                        .position(|x| src[x.start..x.end].trim() == "$$")
+                        .map(|k| {
+                            next = idx + 1 + k + 1;
+                            src[blocks[idx + 1].start
+                                ..blocks[idx + k].end.max(blocks[idx + 1].start)]
+                                .to_string()
+                        })
+                } else {
+                    None
+                };
+                match tex {
+                    Some(tex) => out.push_str(&format!(
+                        "<div class=\"math display\">\\[{}\\]</div>\n",
+                        esc(tex.trim())
+                    )),
+                    None => out.push_str(&format!("<p>{}</p>\n", inline_html(body, &mut notes))),
+                }
+            }
             BlockKind::Paragraph => {
                 out.push_str(&format!("<p>{}</p>\n", inline_html(body, &mut notes)))
             }
@@ -531,6 +561,17 @@ mod tests {
             title: "제목",
             css: None,
         }
+    }
+
+    #[test]
+    fn display_math() {
+        let h = to_html("$$\nx^2\ny\n$$\n\n$$a+b$$\n\n끝");
+        assert!(
+            h.contains("<div class=\"math display\">\\[x^2\ny\\]</div>"),
+            "{h}"
+        );
+        assert!(h.contains("<div class=\"math display\">\\[a+b\\]</div>"));
+        assert!(h.contains("<p>끝</p>"));
     }
 
     #[test]

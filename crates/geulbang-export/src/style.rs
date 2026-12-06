@@ -33,6 +33,65 @@ pub struct ExportStyle {
     /// 기본 스타일인가 (고칠 때는 사본을 만든다)
     #[serde(default)]
     pub builtin: bool,
+    /// 용지: A4 · A5 · B5 · letter (PDF·Word)
+    #[serde(default = "a4")]
+    pub paper: String,
+    /// 머리글 ({제목}·{저자}는 바뀜, 비면 없음)
+    #[serde(default)]
+    pub header: String,
+    /// 쪽 번호 (아래 가운데)
+    #[serde(default)]
+    pub page_numbers: bool,
+    /// 양면 인쇄 (안쪽 여백을 더 넓게, 왼쪽·오른쪽 쪽이 거울처럼)
+    #[serde(default)]
+    pub mirror: bool,
+}
+
+fn a4() -> String {
+    "A4".into()
+}
+
+/// 용지 크기 (mm)
+pub fn paper_mm(paper: &str) -> (f32, f32) {
+    match paper.to_ascii_lowercase().as_str() {
+        "a5" => (148.0, 210.0),
+        "b5" => (176.0, 250.0),
+        "letter" => (215.9, 279.4),
+        _ => (210.0, 297.0),
+    }
+}
+
+fn css_str(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', " ")
+}
+
+/// 쪽 꾸밈 CSS (paged.js가 쪽을 나눌 때 씀) — 용지·여백·머리글·쪽 번호·양면
+pub fn page_css(s: &ExportStyle, title: &str, author: &str) -> String {
+    let (w, h) = paper_mm(&s.paper);
+    let m = s.margin;
+    let header = s.header.replace("{제목}", title).replace("{저자}", author);
+    let mut out = format!("@page{{size:{w}mm {h}mm;margin:{m}mm;");
+    if !header.trim().is_empty() {
+        out.push_str(&format!(
+            "@top-center{{content:\"{}\";font-size:8.5pt;color:#888}}",
+            css_str(header.trim())
+        ));
+    }
+    if s.page_numbers {
+        out.push_str("@bottom-center{content:counter(page);font-size:9pt;color:#777}");
+    }
+    out.push('}');
+    // 첫 쪽에는 머리글을 넣지 않는다
+    out.push_str("@page:first{@top-center{content:none}}");
+    if s.mirror {
+        let inner = m + 8;
+        out.push_str(&format!(
+            "@page:left{{margin-left:{m}mm;margin-right:{inner}mm}}@page:right{{margin-left:{inner}mm;margin-right:{m}mm}}"
+        ));
+    }
+    out
 }
 
 impl ExportStyle {
@@ -61,6 +120,10 @@ impl ExportStyle {
             center_headings: center,
             margin,
             builtin: true,
+            paper: a4(),
+            header: String::new(),
+            page_numbers: false,
+            mirror: false,
         }
     }
 }
