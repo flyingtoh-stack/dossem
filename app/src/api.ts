@@ -141,6 +141,8 @@ export interface ExportStyle {
   pageNumbers?: boolean;
   /** 양면 인쇄 (안쪽 여백 넓게) */
   mirror?: boolean;
+  /** 낱말 끊기 (하이픈) */
+  hyphenate?: boolean;
 }
 export type PublishKind = "wordPress" | "ghost" | "microBlog";
 /** 교정 결과 한 가지 */

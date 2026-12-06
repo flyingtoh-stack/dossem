@@ -54,7 +54,7 @@ import {
   type Stats,
 } from "./markup";
 import { DialogHost, ask, confirmAsk } from "./Dialog";
-import { PublishPanel } from "./Publish";
+import { PublishPanel, AccountSettings } from "./Publish";
 import { StyleEditor } from "./StyleEditor";
 import { Ico, colorOf } from "./Icons";
 import { GroupDialog, type GroupDraft } from "./GroupDialog";
@@ -236,7 +236,7 @@ export function App() {
   const [helpOpen, setHelpOpen] = useState<null | "all" | "keys">(null);
   const [bkOpen, setBkOpen] = useState(false);
   /** 설정 창 탭 */
-  const [sTab, setSTab] = useState<"general" | "editor" | "look" | "markup" | "ai" | "backup">("editor");
+  const [sTab, setSTab] = useState<"general" | "library" | "editor" | "look" | "markup" | "ai" | "accounts" | "backup">("editor");
   /** 내보내기 창: 형식·범위 */
   const [exFormat, setExFormat] = useState<"pdf" | "docx" | "epub" | "rtf" | "html" | "md" | "textpack" | "txt">(() => {
     try {
@@ -274,6 +274,12 @@ export function App() {
   );
   const [settings, setSettings] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  /** 내보내기 창 위 발행 계정 탭 */
+  const [pubAccounts, setPubAccounts] = useState<{ id: string; name: string }[]>([]);
+  const [publishAccount, setPublishAccount] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (exportOpen) void api.publishAccounts().then(setPubAccounts).catch(() => setPubAccounts([]));
+  }, [exportOpen]);
   // 내보내기 창을 열 때: 열린 시트가 없으면 그룹 전체로
   useEffect(() => {
     if (exportOpen) setExScope(current ? "sheet" : "group");
@@ -4036,10 +4042,12 @@ export function App() {
               {(
                 [
                   ["general", "일반"],
+                  ["library", "라이브러리"],
                   ["editor", "에디터"],
                   ["look", "모양"],
                   ["markup", "마크업"],
                   ["ai", "쓰기 도구"],
+                  ["accounts", "계정"],
                   ["backup", "백업·가져오기"],
                 ] as const
               ).map(([k, label]) => (
@@ -4075,22 +4083,6 @@ export function App() {
                 }
               />{" "}
               {prefs.lineWidth}em
-            </label>
-            <label>
-              테마
-              <select
-                value={prefs.theme}
-                onChange={(e) =>
-                  setPrefs({
-                    ...prefs,
-                    theme: e.target.value as Prefs["theme"],
-                  })
-                }
-              >
-                <option value="system">시스템 따라</option>
-                <option value="light">밝게</option>
-                <option value="dark">어둡게</option>
-              </select>
             </label>
             <label>
               글꼴
@@ -4140,20 +4132,6 @@ export function App() {
                 }
               />{" "}
               {prefs.lineHeight.toFixed(2)}
-            </label>
-            <label>
-              미리보기 줄 수{" "}
-              <input
-                type="range"
-                min={0}
-                max={5}
-                step={1}
-                value={prefs.previewLines}
-                onChange={(e) =>
-                  setPrefs({ ...prefs, previewLines: +e.target.value })
-                }
-              />{" "}
-              {prefs.previewLines}줄
             </label>
             <label>
               문단 간격{" "}
@@ -4209,6 +4187,29 @@ export function App() {
             )}
             {sTab === "look" && (
             <>
+            <h3>밝기</h3>
+            <label>
+              밝게·어둡게
+              <select
+                value={prefs.theme}
+                onChange={(e) =>
+                  setPrefs({
+                    ...prefs,
+                    theme: e.target.value as Prefs["theme"],
+                  })
+                }
+              >
+                <option value="system">시스템 따라</option>
+                <option value="light">밝게</option>
+                <option value="dark">어둡게</option>
+              </select>
+            </label>
+            <label>
+              <input type="checkbox" checked={!!prefs.vibrant} onChange={(e) => setPrefs({ ...prefs, vibrant: e.target.checked })} /> 반투명 사이드바 (뒤 바탕화면이 비침 · 맥)
+            </label>
+            <label>
+              <input type="checkbox" checked={!!prefs.editorLight} onChange={(e) => setPrefs({ ...prefs, editorLight: e.target.checked })} /> 어두운 테마에서도 에디터는 밝게
+            </label>
             <h3>테마</h3>
             <ThemeSettings
               name={prefs.themeName ?? "default"}
@@ -4222,20 +4223,6 @@ export function App() {
               hidden={prefs.hiddenTools ?? []}
               onChange={(hiddenTools) => setPrefs({ ...prefs, hiddenTools })}
             />
-            <h3>사이드바 순서</h3>
-            <div className="sec-order">
-              {secList.map((id, i) => (
-                <div key={id}>
-                  <span>{SECTIONS.find(([k]) => k === id)?.[1]}</span>
-                  <button disabled={i === 0} onClick={() => moveSection(id, -1)} title="위로">
-                    ↑
-                  </button>
-                  <button disabled={i === secList.length - 1} onClick={() => moveSection(id, 1)} title="아래로">
-                    ↓
-                  </button>
-                </div>
-              ))}
-            </div>
             </>
             )}
             {sTab === "editor" && (
@@ -4243,12 +4230,6 @@ export function App() {
             <h3>에디터 보기</h3>
             <label>
               <input type="checkbox" checked={!!prefs.paraNumbers} onChange={(e) => setPrefs({ ...prefs, paraNumbers: e.target.checked })} /> 문단 번호 (왼쪽 여백)
-            </label>
-            <label>
-              <input type="checkbox" checked={!!prefs.vibrant} onChange={(e) => setPrefs({ ...prefs, vibrant: e.target.checked })} /> 반투명 사이드바 (뒤 바탕화면이 비침 · 맥)
-            </label>
-            <label>
-              <input type="checkbox" checked={!!prefs.editorLight} onChange={(e) => setPrefs({ ...prefs, editorLight: e.target.checked })} /> 어두운 테마에서도 에디터는 밝게
             </label>
             <label>
               그림 미리보기 높이
@@ -4395,6 +4376,46 @@ export function App() {
             </label>
             </>
             )}
+            {sTab === "library" && (
+            <>
+            <h3>시트 목록</h3>
+            <label>
+              미리보기 줄 수{" "}
+              <input
+                type="range"
+                min={0}
+                max={5}
+                step={1}
+                value={prefs.previewLines}
+                onChange={(e) =>
+                  setPrefs({ ...prefs, previewLines: +e.target.value })
+                }
+              />{" "}
+              {prefs.previewLines}줄
+            </label>
+            <p className="hint small">정렬은 시트 목록 빈 곳을 오른쪽 클릭하거나 보기 › 시트 정렬에서 고릅니다.</p>
+            <h3>사이드바 순서</h3>
+            <div className="sec-order">
+              {secList.map((id, i) => (
+                <div key={id}>
+                  <span>{SECTIONS.find(([k]) => k === id)?.[1]}</span>
+                  <button disabled={i === 0} onClick={() => moveSection(id, -1)} title="위로">
+                    ↑
+                  </button>
+                  <button disabled={i === secList.length - 1} onClick={() => moveSection(id, 1)} title="아래로">
+                    ↓
+                  </button>
+                </div>
+              ))}
+            </div>
+            </>
+            )}
+            {sTab === "accounts" && (
+            <>
+            <h3>발행 계정</h3>
+            <AccountSettings />
+            </>
+            )}
             {sTab === "ai" && (
             <>
             <h3>쓰기 도구 (Claude)</h3>
@@ -4506,6 +4527,15 @@ export function App() {
                     {label}
                   </button>
                 ))}
+                {/* 발행 대상도 같은 줄에 (Ulysses) */}
+                {pubAccounts.map((a) => (
+                  <button key={a.id} className="pub-tab" title={`${a.name}에 발행`} onClick={() => (setExportOpen(false), setPublishAccount(a.id), setPublishOpen(true))}>
+                    {a.name}
+                  </button>
+                ))}
+                <button className="pub-tab add" title="발행 계정 추가 (설정 › 계정)" onClick={() => (setExportOpen(false), setSTab("accounts"), setSettings(true))}>
+                  ＋ 발행
+                </button>
               </div>
             </div>
             <div className="ex-body">
@@ -4520,16 +4550,35 @@ export function App() {
                 {["pdf", "docx", "epub", "rtf", "html"].includes(exFormat) && (
                   <>
                     <h3>스타일</h3>
+                    {/* Ulysses처럼 스타일을 작은 쪽 그림으로 줄지어 보이고 눌러서 고름 */}
+                    <div className="style-cards">
+                      {styles.map((st) => (
+                        <button
+                          key={st.id}
+                          className={`style-card${styleId === st.id ? " on" : ""}`}
+                          title={`${st.name} — ${st.size}pt · 줄 간격 ${st.lineHeight}${st.justify ? " · 양쪽 맞춤" : ""}`}
+                          onClick={() => pickStyle(st.id)}
+                          onDoubleClick={() => setStyleEdit(st)}
+                        >
+                          <span
+                            className="sc-page"
+                            style={{
+                              fontFamily: st.font === "sans" ? FONTS.sans : st.font === "mono" ? FONTS.mono : FONTS.serif,
+                              textAlign: st.justify ? "justify" : "left",
+                            }}
+                          >
+                            <b style={{ textAlign: st.centerHeadings ? "center" : "left" }}>제목</b>
+                            <i style={{ textIndent: st.indent ? "1em" : 0, lineHeight: st.lineHeight * 0.8 }}>가나다라 마바사 아자차카 타파하 가나다라</i>
+                          </span>
+                          <span className="sc-name">
+                            {st.name}
+                            {st.builtin ? "" : " ★"}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                     <div className="ex-style">
-                      <select value={styleId} onChange={(e) => pickStyle(e.target.value)}>
-                        {styles.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name}
-                            {s.builtin ? "" : " ★"}
-                          </option>
-                        ))}
-                      </select>
-                      <button onClick={() => setStyleEdit(styles.find((s) => s.id === styleId) ?? styles[0] ?? null)}>편집…</button>
+                      <button onClick={() => setStyleEdit(styles.find((s) => s.id === styleId) ?? styles[0] ?? null)}>스타일 편집…</button>
                     </div>
                     <div className="ex-style">
                       <button
@@ -5036,11 +5085,12 @@ export function App() {
 
       {publishOpen && (
         <PublishPanel
+          account={publishAccount}
           sheetPaths={current ? [current.path] : []}
           groupPaths={place?.kind === "trash" ? [] : rows.map((r) => r.path)}
           groupName={place?.name ?? ""}
           tags={currentRow?.keywords ?? []}
-          onClose={() => setPublishOpen(false)}
+          onClose={() => (setPublishOpen(false), setPublishAccount(undefined))}
           say={say}
         />
       )}

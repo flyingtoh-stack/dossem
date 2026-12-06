@@ -849,3 +849,19 @@ html.vibrant .dash { background: var(--list) !important; }
 .stat-unit button { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--text); font-size: 12px; }
 .stat-unit button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .counter-top.on { background: var(--accent-soft); color: var(--accent); }
+.acc-set { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.acc-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.acc-form { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.acc-form input, .acc-form select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); }
+.acc-form .row-btns { display: flex; gap: 6px; justify-content: flex-end; }
+
+/* 내보내기: 스타일 그림 목록 · 발행 탭 */
+.style-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; max-height: 300px; overflow-y: auto; padding: 2px; }
+.style-card { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--text); text-align: left; }
+.style-card.on { outline: 2px solid var(--accent); border-color: var(--accent); }
+.sc-page { display: flex; flex-direction: column; gap: 3px; background: #fff; color: #222; border-radius: 4px; padding: 6px 7px; height: 58px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+.sc-page b { font-size: 10px; display: block; }
+.sc-page i { font-style: normal; font-size: 7.5px; display: block; color: #444; }
+.sc-name { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ex-formats .pub-tab { background: color-mix(in srgb, #7a5cc8 14%, transparent); color: #6a4fb8; }
+.ex-formats .pub-tab.add { background: none; border: 1px dashed color-mix(in srgb, #7a5cc8 50%, transparent); }

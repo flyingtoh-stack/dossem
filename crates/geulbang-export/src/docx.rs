@@ -407,7 +407,7 @@ fn pack(d: Doc, title: &str, style: &crate::ExportStyle) -> Vec<u8> {
         put("word/footer1.xml", hf("ftr", &format!("<w:r>{small}<w:fldChar w:fldCharType=\"begin\"/></w:r><w:r>{small}<w:instrText xml:space=\"preserve\"> PAGE </w:instrText></w:r><w:r>{small}<w:fldChar w:fldCharType=\"separate\"/></w:r><w:r>{small}<w:t>1</w:t></w:r><w:r>{small}<w:fldChar w:fldCharType=\"end\"/></w:r>")).as_bytes());
     }
     put("[Content_Types].xml", CONTENT_TYPES.replace("</Types>", &format!("{types}<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/></Types>")).as_bytes());
-    put("word/settings.xml", format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:settings xmlns:w=\"{W_NS}\">{}<w:defaultTabStop w:val=\"720\"/></w:settings>", if style.mirror { "<w:mirrorMargins/>" } else { "" }).as_bytes());
+    put("word/settings.xml", format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:settings xmlns:w=\"{W_NS}\">{}{}<w:defaultTabStop w:val=\"720\"/></w:settings>", if style.mirror { "<w:mirrorMargins/>" } else { "" }, if style.hyphenate { "<w:autoHyphenation/>" } else { "" }).as_bytes());
     let (pw, ph) = crate::style::paper_mm(&style.paper);
     let tw = |mm: f32| (mm * 56.7).round() as u32;
     let inner = if style.mirror {

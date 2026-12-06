@@ -90,6 +90,10 @@ export function StyleEditor({ value, onSaved, onDeleted, onClose, say }: Props) 
               <span>양면 인쇄 (안쪽 여백 넓게)</span>
               <input type="checkbox" checked={!!s.mirror} onChange={(e) => setS({ ...s, mirror: e.target.checked })} />
             </label>
+            <label className="se-row">
+              <span>낱말 끊기 (영문 하이픈)</span>
+              <input type="checkbox" checked={!!s.hyphenate} onChange={(e) => setS({ ...s, hyphenate: e.target.checked })} />
+            </label>
             {value.builtin && <p className="hint small">기본 스타일은 그대로 두고, 고친 것은 ‘내 스타일’로 따로 저장합니다.</p>}
           </div>
           <div className="se-paper">
