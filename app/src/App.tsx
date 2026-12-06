@@ -2554,6 +2554,8 @@ export function App() {
             onMouseDown={(e) => startResize(e, "libW", 1)}
           />
           <div className="lib-top" data-tauri-drag-region>
+            {/* Ulysses처럼 창 단추는 왼쪽, 단추들은 사이드바 오른쪽 끝에 */}
+            <span className="grow" data-tauri-drag-region />
             {project && (
               <button
                 className="cbtn"
@@ -2576,7 +2578,6 @@ export function App() {
             >
               <Ico name="sidebar" />
             </button>
-            <span className="grow" data-tauri-drag-region />
           </div>
 
           {project ? (
