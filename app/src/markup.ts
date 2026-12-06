@@ -170,6 +170,13 @@ function build(view: EditorView, lines: Line[], opts: MarkupOptions): Decoration
         marks.push([m.te, m.e, hidden]);
         continue;
       }
+      if (m.k === 'insertion' || m.k === 'deletion') {
+        // 수정 모드 표시: 기호는 늘 숨기고 넣은 글(초록 밑줄)·지운 글(빨간 줄)만
+        marks.push([m.s, m.ts, hidden]);
+        if (m.te > m.ts) marks.push([m.ts, m.te, Decoration.mark({ class: `gb-${m.k}`, attributes: { title: m.k === 'insertion' ? '넣은 글 (수정 모드)' : '지운 글 (수정 모드)' } })]);
+        marks.push([m.te, m.e, hidden]);
+        continue;
+      }
       if (m.k === 'image' && opts.image && m.xs != null && m.xe != null) {
         const raw = doc.sliceString(m.xs, m.xe).split(' "')[0].trim();
         const src = opts.image(raw);

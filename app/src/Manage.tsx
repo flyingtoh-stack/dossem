@@ -221,6 +221,7 @@ export const TOOLS: [string, string][] = [
   ['nav', '뒤로·앞으로'],
   ['quick', '빠르게 열기'],
   ['ai', '쓰기 도구 ✦'],
+  ['revision', '수정 모드'],
   ['typewriter', '타자기 모드'],
   ['font', '글꼴 (가)'],
   ['bold', '굵게'],

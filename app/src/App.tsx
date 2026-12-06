@@ -353,6 +353,8 @@ export function App() {
     node: TreeNode;
   }>(null);
   const [selStats, setSelStats] = useState<Stats | null>(null);
+  /** 수정 모드 (고친 곳 표시) */
+  const [revision, setRevision] = useState(false);
   /** 위쪽 카운터를 누르면 뜨는 통계 창 (Ulysses) */
   const [statPop, setStatPop] = useState(false);
   const [ctx, setCtx] = useState<null | {
@@ -1624,6 +1626,8 @@ export function App() {
               ? "zoomReset"
               : k === "t" && e.ctrlKey && e.metaKey
                 ? "typewriter"
+              : k === "r" && e.shiftKey
+                ? "revision"
               : k === "1"
                 ? "panes3"
                 : k === "2"
@@ -1775,6 +1779,15 @@ export function App() {
         return setDash((d) => !d);
       case "hideUI":
         return setHideUI((h) => !h);
+      case "revision":
+        return setRevision((r) => {
+          say(r ? "수정 모드를 껐습니다 (표시된 고친 곳은 남아 있습니다)" : "수정 모드: 고친 곳이 초록(넣음)·빨강(지움)으로 남습니다");
+          return !r;
+        });
+      case "revAcceptAll":
+        return void say(`${editor.current?.revResolve(true, true) ?? 0}곳을 받았습니다`);
+      case "revRejectAll":
+        return void say(`${editor.current?.revResolve(false, true) ?? 0}곳을 버렸습니다`);
       case "typewriter":
         return setPrefs((p) => {
           const on = !p.typewriterOff && (p.fixed !== "off" || p.highlight !== "off");
@@ -2118,6 +2131,8 @@ export function App() {
   const showList = !hideUI && panes >= 2;
   const showDash = !hideUI && dash && !!current;
   const isFile = !!current && isTextFile(current.path);
+  /** 이 글의 고친 곳 수 (수정 모드 표시) */
+  const revCount = (docText.match(/\{\+\+[\s\S]*?\+\+\}|\{--[\s\S]*?--\}/g) ?? []).length;
   /** 타자기 모드가 꺼져 있으면 강조·고정 스크롤 없이 */
   const twOn = !prefs.typewriterOff && (prefs.fixed !== "off" || prefs.highlight !== "off");
   const edPrefs = useMemo(
@@ -3265,6 +3280,18 @@ export function App() {
                 ✦
               </button>
             )}
+            {tb("revision") && (
+              <button
+                className={`tbtn rev-btn${revision ? " on" : ""}`}
+                title={`수정 모드 ${revision ? "끄기" : "켜기"} (⇧⌘R) — 고친 곳을 표시로 남김`}
+                onClick={() => act("revision")}
+              >
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 16.5h4.5L16 8a2.1 2.1 0 0 0-3-3l-8.5 8.5z" />
+                  <path d="M11.5 6.5l3 3" />
+                </svg>
+              </button>
+            )}
             {tb("typewriter") && (
               <button
                 className={`tbtn tw-btn${twOn ? " on" : ""}`}
@@ -3410,6 +3437,36 @@ export function App() {
               </button>
             )}
             {isFile && <div className="file-bar">📄 {current.path}</div>}
+            {(revision || revCount > 0) && !hideUI && (
+              <div className={`rev-bar${revision ? "" : " off"}`}>
+                <b>{revision ? "✎ 수정 모드" : "고친 곳 표시가 남아 있음"}</b>
+                <span>· 고친 곳 {revCount}</span>
+                <span className="grow" />
+                {revCount > 0 && (
+                  <>
+                    <button title="이전 고친 곳" onClick={() => editor.current?.revStep(-1)}>
+                      ◀
+                    </button>
+                    <button title="다음 고친 곳" onClick={() => editor.current?.revStep(1)}>
+                      ▶
+                    </button>
+                    <button className="ok" title="커서 자리의 고친 곳 받기" onClick={() => !editor.current?.revResolve(true, false) && say("커서를 고친 곳에 두세요 (◀ ▶로 이동)")}>
+                      받기
+                    </button>
+                    <button className="no" title="커서 자리의 고친 곳 버리기" onClick={() => !editor.current?.revResolve(false, false) && say("커서를 고친 곳에 두세요 (◀ ▶로 이동)")}>
+                      버리기
+                    </button>
+                    <button className="ok" onClick={() => act("revAcceptAll")}>
+                      모두 받기
+                    </button>
+                    <button className="no" onClick={() => act("revRejectAll")}>
+                      모두 버리기
+                    </button>
+                  </>
+                )}
+                <button onClick={() => act("revision")}>{revision ? "끄기" : "수정 모드 켜기"}</button>
+              </div>
+            )}
             <div
               className="ed-row"
               onContextMenu={(e) => {
@@ -3463,6 +3520,7 @@ export function App() {
                 path={current.path}
                 text={current.text}
                 prefs={edPrefs}
+                revision={revision}
                 onSave={save}
                 onStats={(s, l, t) => {
                   setStats(s);

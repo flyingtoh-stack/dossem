@@ -81,6 +81,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         )?)
         .separator()
         .item(&it("proof", "맞춤법·문법 검사 (교정)", None)?)
+        .separator()
+        .item(&it("revision", "수정 모드", Some("Shift+CmdOrCtrl+R"))?)
+        .item(&it("revAcceptAll", "고친 곳 모두 받기", None)?)
+        .item(&it("revRejectAll", "고친 곳 모두 버리기", None)?)
         .item(&it("copyLink", "이 시트 링크 복사", None)?)
         .build()?;
     let para = SubmenuBuilder::new(app, "문단")

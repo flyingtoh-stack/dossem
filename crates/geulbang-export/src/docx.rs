@@ -115,7 +115,9 @@ impl Doc {
             let text = &line[m.text_start..m.text_end];
             let extra = m.extra.map(|(a, b)| &line[a..b]).unwrap_or("");
             match m.kind {
-                InlineKind::Delete | InlineKind::Comment => {}
+                InlineKind::Delete | InlineKind::Comment | InlineKind::Deletion => {}
+                // 수정 모드의 넣은 글은 받은 것으로
+                InlineKind::Insertion => out.push_str(&self.runs(text, l, in_note)),
                 InlineKind::Raw => out.push_str(&Self::run(text, l)),
                 // 수식은 Word 수식(OMML)으로
                 InlineKind::Math => out.push_str(&crate::omml::omath(text)),

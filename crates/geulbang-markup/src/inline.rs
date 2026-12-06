@@ -27,6 +27,10 @@ pub enum InlineKind {
     Footnote,
     /// `{글}{>>메모<<}`
     Annotation,
+    /// `{++넣은 글++}` 수정 모드: 넣은 글 (내보내기에서는 받은 것으로)
+    Insertion,
+    /// `{--지운 글--}` 수정 모드: 지운 글 (내보내기·통계에서 빠짐)
+    Deletion,
     /// `$수식$`
     Math,
 }
@@ -92,6 +96,24 @@ fn at(line: &str, i: usize) -> Option<Inline> {
             text_end: close,
             extra: None,
         });
+    }
+    // 수정 모드 표시 `{++…++}`·`{--…--}` (빈 것도 표시로 봄)
+    for (open, close, kind) in [
+        ("{++", "++}", InlineKind::Insertion),
+        ("{--", "--}", InlineKind::Deletion),
+    ] {
+        if rest.starts_with(open) {
+            let from = i + open.len();
+            let rel = line[from..].find(close)?;
+            return Some(Inline {
+                kind,
+                start: i,
+                end: from + rel + close.len(),
+                text_start: from,
+                text_end: from + rel,
+                extra: None,
+            });
+        }
     }
     if rest.starts_with('{') && !rest.starts_with("{>>") {
         let close = find_close(line, i + 1, '{', '}')?;
@@ -259,6 +281,20 @@ mod tests {
                 (InlineKind::Raw, "원시"),
             ]
         );
+    }
+
+    #[test]
+    fn revisions() {
+        assert_eq!(
+            found("가{++넣음++}나{--지움--}다{++++}"),
+            vec![
+                (InlineKind::Insertion, "넣음"),
+                (InlineKind::Deletion, "지움"),
+                (InlineKind::Insertion, ""),
+            ]
+        );
+        // 주석은 그대로
+        assert_eq!(found("{글}{>>메모<<}")[0].0, InlineKind::Annotation);
     }
 
     #[test]

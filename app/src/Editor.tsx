@@ -1,6 +1,7 @@
 // 에디터: CodeMirror 6 + 실시간 마크업(Rust WASM) + 집중 기능 + 자동 저장(한글 조합 중에는 미룸)
 import { useEffect, useImperativeHandle, useRef, useState, type Ref, type MouseEvent as RMouseEvent } from 'react';
 import { BubblePop, bubbleAt, type BubbleInfo } from './Bubble';
+import { revisionMode, resolveSpans, spanAtCursor, stepSpan } from './revision';
 import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
@@ -36,6 +37,10 @@ export interface EditorHandle {
   selection(): { from: number; to: number; text: string };
   /** 커서가 있는 문단(줄) */
   paragraph(): { from: number; to: number; text: string };
+  /** 수정 모드: 다음·이전 고친 곳 */
+  revStep(dir: 1 | -1): boolean;
+  /** 수정 모드: 받기(true)·버리기(false) — all이면 전부, 아니면 커서 자리 것. 처리한 수 */
+  revResolve(accept: boolean, all: boolean): number;
   /** 문단 마크업(제목·인용·목록…)을 고른 줄들의 맨 앞에 — 같은 것이면 풀기 (Ulysses 방식) */
   lineFormat(prefix: string): void;
   /** 커서 앞 글 (최대 n자) */
@@ -68,6 +73,8 @@ interface Props {
   onPasteImage?(file: File): Promise<string | null>;
   /** 열 때 에디터로 초점을 옮길지 (목록에서 고를 때는 목록에 둠) */
   focusOnOpen?(): boolean;
+  /** 수정 모드 (고친 곳을 표시로 남김) */
+  revision?: boolean;
   handle?: Ref<EditorHandle>;
 }
 
@@ -172,12 +179,15 @@ function continueList(view: EditorView): boolean {
   return true;
 }
 
-export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc, onOpenUrl, onSelection, onSelectionText, onTyping, onPasteImage, focusOnOpen, handle }: Props) {
+export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc, onOpenUrl, onSelection, onSelectionText, onTyping, onPasteImage, focusOnOpen, revision, handle }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const focusComp = useRef(new Compartment());
+  const revComp = useRef(new Compartment());
+  const revRef = useRef(!!revision);
+  revRef.current = !!revision;
   const pending = useRef<{ timer: number; path: string } | null>(null);
   const saveRef = useRef(onSave);
   saveRef.current = onSave;
@@ -295,6 +305,7 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
           },
         }),
         focusComp.current.of(focusExt()),
+        revComp.current.of(revRef.current ? revisionMode() : []),
         EditorView.contentAttributes.of({ spellcheck: 'true', lang: 'ko', autocorrect: 'on' }),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) {
@@ -411,6 +422,20 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
       if (!v) return { from: 0, to: 0, text: '' };
       const r = v.state.selection.main;
       return { from: r.from, to: r.to, text: v.state.sliceDoc(r.from, r.to) };
+    },
+    revStep(dir) {
+      const v = view.current;
+      return v ? stepSpan(v, dir) : false;
+    },
+    revResolve(accept, all) {
+      const v = view.current;
+      if (!v) return 0;
+      if (all) return resolveSpans(v, accept);
+      const sp = spanAtCursor(v);
+      if (!sp) return 0;
+      resolveSpans(v, accept, sp);
+      v.focus();
+      return 1;
     },
     lineFormat(prefix) {
       const v = view.current;
@@ -533,6 +558,10 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
       return true;
     },
   }));
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: revComp.current.reconfigure(revision ? revisionMode() : []) });
+  }, [revision]);
 
   // 글 아래 빈 곳을 눌러도 바로 쓸 수 있게: 끝에 커서를 두고 초점
   const focusEnd = (e: RMouseEvent) => {

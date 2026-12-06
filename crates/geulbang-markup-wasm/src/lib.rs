@@ -54,7 +54,7 @@ fn spans_in(text: &str, from: usize, to: usize, m: &[usize], out: &mut Vec<Span>
         });
         let nest = matches!(
             x.kind,
-            K::Strong | K::Emphasis | K::Mark | K::Delete | K::Link
+            K::Strong | K::Emphasis | K::Mark | K::Delete | K::Link | K::Insertion | K::Deletion
         );
         if nest && depth < 3 && x.text_end > x.text_start {
             spans_in(
