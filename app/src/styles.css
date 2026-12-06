@@ -250,7 +250,7 @@ input, select { font: inherit; color: inherit; }
 .update-row button { padding: 4px 12px; border: 1px solid var(--line); border-radius: 7px; }
 .update-row button:hover:not(:disabled) { background: var(--accent); color: #fff; border-color: var(--accent); }
 .errors { position: fixed; left: 16px; bottom: 16px; max-width: 520px; background: #fff3f2; color: #8c2a22; border: 1px solid #f0b7b1; border-radius: 10px; padding: 10px 14px; font-size: 12px; z-index: 40; }
-.errors div { font-family: ui-monospace, Menlo, monospace; margin-top: 4px; word-break: break-all; }
+.errors div { font-family: ui-monospace, Menlo, monospace; margin-top: 4px; word-break: break-all; white-space: pre-wrap; }
 .errors button { margin-top: 6px; text-decoration: underline; }
 
 /* ---------- 0.3.0: 글쓰기 편의 ---------- */
@@ -927,3 +927,6 @@ html.vibrant .dash { background: var(--list) !important; }
 .exs-sub { right: calc(100% + 6px); left: auto; top: -6px; min-width: 200px; max-height: 60vh; overflow-y: auto; }
 .exs-preview .export-preview { display: flex; flex-direction: column; height: 100%; }
 .exs-preview .pv-pages, .exs-preview .pv-text { flex: 1; min-height: 0; max-height: none; height: auto; }
+.fp-tabs { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--text) 7%, transparent); }
+.fp-tabs button { border: 0; background: none; color: var(--text); padding: 3px 12px; border-radius: 6px; font-size: 12.5px; cursor: pointer; }
+.fp-tabs button.on { background: var(--bg); box-shadow: 0 1px 3px rgba(0,0,0,.15); font-weight: 600; }

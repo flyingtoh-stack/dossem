@@ -218,11 +218,10 @@ export function liveMarkup(onStats: (s: Stats | null, lines: Line[], text: strin
         const forced = u.transactions.some((t) => t.effects.some((e) => e.is(setLines)));
         // 한글 조합 중에는 다시 해석하지 않음 (조합이 끝나면 한 번에).
         // 그동안 꾸밈 위치는 글자 변화에 맞춰 옮겨 두어 엉뚱한 곳이 굵게 보이지 않게 한다.
+        // 조합 중에는 꾸밈을 전혀 건드리지 않는다 (0.20.1까지와 같게 — 맥 한글 입력기에서
+        // 조합 중 꾸밈이 바뀌면 화면과 글이 한 칸 어긋나 "Invalid position" 오류가 났다)
         if (u.view.composing && !forced) {
-          if (u.docChanged) {
-            this.decorations = this.decorations.map(u.changes);
-            this.stale = true;
-          }
+          if (u.docChanged) this.stale = true;
           return;
         }
         if (this.stale && !u.docChanged && !forced) {
