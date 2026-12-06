@@ -1,7 +1,7 @@
 // 발행 창: 계정(WordPress·Ghost·Micro.blog) 고르기·추가 → 제목·초안·태그 → 올리기.
 // 비밀번호·키는 앱 두뇌(Rust)가 맥 키체인에만 넣는다. 이 화면은 입력만 넘기고 기억하지 않는다.
 import { useEffect, useState } from 'react';
-import { api, type PublishAccount, type PublishKind } from './api';
+import { api, type PublishAccount, type PublishKind, type PublishRecord } from './api';
 import { confirmAsk } from './Dialog';
 
 const KINDS: { id: PublishKind; name: string; url: string; secret: string; help: string }[] = [
@@ -45,6 +45,17 @@ export function PublishPanel({ sheetPaths, groupPaths, groupName, tags: initTags
   const [title, setTitle] = useState('');
   const [draft, setDraft] = useState(true);
   const [tags, setTags] = useState(initTags.join(', '));
+  const [cats, setCats] = useState('');
+  const [when, setWhen] = useState('');
+  const [update, setUpdate] = useState(false);
+  const [records, setRecords] = useState<PublishRecord[]>([]);
+  useEffect(() => {
+    if (sheetPaths[0])
+      void api
+        .loadSheet(sheetPaths[0])
+        .then((d) => setRecords(d.info.published ?? []))
+        .catch(() => {});
+  }, [sheetPaths]);
   const [scope, setScope] = useState<'sheet' | 'group'>(sheetPaths.length ? 'sheet' : 'group');
   const [busy, setBusy] = useState<'' | 'save' | 'verify' | 'publish'>('');
   const [result, setResult] = useState<{ url: string | null; images: number } | null>(null);
@@ -61,6 +72,7 @@ export function PublishPanel({ sheetPaths, groupPaths, groupName, tags: initTags
 
   const kind = KINDS.find((k) => k.id === form.kind)!;
   const acc = accounts.find((a) => a.id === sel);
+  const prev = records.find((r) => r.account === sel);
 
   const saveAccount = async () => {
     setBusy('save');
@@ -111,6 +123,12 @@ export function PublishPanel({ sheetPaths, groupPaths, groupName, tags: initTags
           .split(/[,，]/)
           .map((t) => t.trim())
           .filter(Boolean),
+        categories: cats
+          .split(/[,，]/)
+          .map((t) => t.trim())
+          .filter(Boolean),
+        date: !draft && when ? `${when}:00` : null,
+        update: update && !!prev?.postId,
       });
       setResult(r);
     } catch (e) {
@@ -160,15 +178,49 @@ export function PublishPanel({ sheetPaths, groupPaths, groupName, tags: initTags
               <b>태그</b>
               <input value={tags} placeholder="쉼표로 나눔 (키워드가 미리 들어감)" onChange={(e) => setTags(e.target.value)} />
             </div>
+            {acc?.kind === 'wordPress' && (
+              <div className="pub-row">
+                <b>분류</b>
+                <input value={cats} placeholder="카테고리, 쉼표로 나눔 (없으면 만듦)" onChange={(e) => setCats(e.target.value)} />
+              </div>
+            )}
             <div className="pub-row">
               <b>상태</b>
               <label>
                 <input type="radio" checked={draft} onChange={() => setDraft(true)} /> 초안으로 (블로그에서 다듬고 게시)
               </label>
               <label>
-                <input type="radio" checked={!draft} onChange={() => setDraft(false)} /> 바로 게시
+                <input type="radio" checked={!draft} onChange={() => setDraft(false)} /> 게시
               </label>
             </div>
+            {!draft && acc?.kind === 'wordPress' && (
+              <div className="pub-row">
+                <b>예약</b>
+                <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+                <span className="hint small">{when ? '이 시각에 게시 (블로그 시간대)' : '비우면 바로'}</span>
+              </div>
+            )}
+            {prev && (
+              <div className="pub-row">
+                <b>전에 올림</b>
+                <span className="hint small">
+                  {new Date(prev.date).toLocaleString('ko-KR')}
+                  {prev.url && (
+                    <>
+                      {' · '}
+                      <a href="#" onClick={(e) => (e.preventDefault(), void api.openUrl(prev.url!))}>
+                        글 보기
+                      </a>
+                    </>
+                  )}
+                </span>
+                {acc?.kind === 'wordPress' && prev.postId && (
+                  <label>
+                    <input type="checkbox" checked={update} onChange={(e) => setUpdate(e.target.checked)} /> 새 글 대신 그 글을 고치기
+                  </label>
+                )}
+              </div>
+            )}
             <p className="hint small">코멘트·지울 표시·추가자료는 빠지고, 글 안의 그림은 블로그로 함께 올라갑니다.</p>
             <div className="dialog-btns">
               <button onClick={onClose}>닫기</button>

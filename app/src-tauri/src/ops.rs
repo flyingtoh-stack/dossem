@@ -415,6 +415,7 @@ impl AppState {
             goal: None,
             notes: vec![],
             bookmarks: vec![],
+            published: vec![],
         };
         let dir = self.lib.save_sheet(&group, &info, text).map_err(e)?;
         let (title, _) = title_and_preview(text, 0);
@@ -678,6 +679,7 @@ impl AppState {
     }
 
     /// DOCX·ePub 파일로 내보내기
+    #[allow(clippy::too_many_arguments)]
     pub fn export_file(
         &self,
         paths: &[String],
@@ -686,6 +688,7 @@ impl AppState {
         dest: &str,
         style: &str,
         author: &str,
+        cover: Option<&str>,
     ) -> R<()> {
         let texts = self.export_texts(paths)?;
         let style = self.export_style(style);
@@ -694,7 +697,7 @@ impl AppState {
             "docx" => geulbang_export::docx(&refs, title, &style),
             "epub" => {
                 let id = geulbang_core::new_id();
-                geulbang_export::epub(&refs, title, author, &id, &now_rfc3339(), &style)
+                geulbang_export::epub(&refs, title, author, &id, &now_rfc3339(), &style, cover)
             }
             "rtf" => geulbang_export::rtf(&refs, &style).into_bytes(),
             "textpack" => geulbang_export::textpack(&geulbang_export::export(

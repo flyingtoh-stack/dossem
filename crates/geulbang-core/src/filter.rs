@@ -11,6 +11,9 @@ pub struct Filter {
     /// true = 모든 조건, false = 하나라도
     pub match_all: bool,
     pub rules: Vec<Rule>,
+    /// 범위: 이 그룹·프로젝트 안의 시트만 (비면 라이브러리 전체)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -214,6 +217,7 @@ mod tests {
             name: "즐겨찾기 중 추가자료".into(),
             match_all: true,
             rules: vec![Rule::Favorite { is: true }, Rule::Material { is: true }],
+            scope: None,
         };
         assert!(!f.matches(&s, "2026-12-05"));
         f.match_all = false;

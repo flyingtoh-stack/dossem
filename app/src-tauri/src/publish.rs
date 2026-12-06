@@ -44,6 +44,15 @@ pub struct PublishReq {
     pub draft: bool,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// WordPress 분류(카테고리) 이름들
+    #[serde(default)]
+    pub categories: Vec<String>,
+    /// 예약 게시 시각 (예: 2026-12-24T09:00:00, 블로그 시간대). 비면 바로
+    #[serde(default)]
+    pub date: Option<String>,
+    /// 전에 이 계정에 올린 글이 있으면 그 글을 고친다 (WordPress)
+    #[serde(default)]
+    pub update: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -337,9 +346,14 @@ impl Ctx<'_> {
 
     /// WordPress 태그 이름 → 번호 (없으면 만듦)
     fn wp_tag(&self, name: &str) -> R<u64> {
+        self.wp_term("tags", name)
+    }
+
+    /// WordPress 태그·분류 이름 → 번호 (없으면 만듦)
+    fn wp_term(&self, kind: &str, name: &str) -> R<u64> {
         let b = base(&self.acc.url);
         let r = self
-            .wp(self.http.post(format!("{b}/wp-json/wp/v2/tags")))
+            .wp(self.http.post(format!("{b}/wp-json/wp/v2/{kind}")))
             .json(&serde_json::json!({ "name": name }))
             .send()
             .map_err(e)?;
@@ -356,24 +370,54 @@ impl Ctx<'_> {
             .ok_or_else(|| format!("태그 ‘{name}’을 만들지 못했습니다: {}", v["message"]))
     }
 
-    fn post(&self, title: &str, html: &str, draft: bool, tags: &[String]) -> R<Option<String>> {
+    /// 올리기 → (글 주소, 글 번호)
+    fn post(
+        &self,
+        title: &str,
+        html: &str,
+        draft: bool,
+        tags: &[String],
+        req: &PublishReq,
+        prev: Option<u64>,
+    ) -> R<(Option<String>, Option<u64>)> {
         let b = base(&self.acc.url);
         match self.acc.kind {
             Kind::WordPress => {
                 let tag_ids: Vec<u64> = tags.iter().map(|t| self.wp_tag(t)).collect::<R<_>>()?;
-                let v: serde_json::Value = ok(self
-                    .wp(self.http.post(format!("{b}/wp-json/wp/v2/posts")))
-                    .json(&serde_json::json!({
-                        "title": title,
-                        "content": html,
-                        "status": if draft { "draft" } else { "publish" },
-                        "tags": tag_ids,
-                    }))
-                    .send()
-                    .map_err(e)?)?
-                .json()
-                .map_err(e)?;
-                Ok(v["link"].as_str().map(String::from))
+                let cat_ids: Vec<u64> = req
+                    .categories
+                    .iter()
+                    .filter(|c| !c.trim().is_empty())
+                    .map(|c| self.wp_term("categories", c.trim()))
+                    .collect::<R<_>>()?;
+                let status = if draft {
+                    "draft"
+                } else if req.date.as_deref().is_some_and(|d| !d.trim().is_empty()) {
+                    "future"
+                } else {
+                    "publish"
+                };
+                let mut body = serde_json::json!({
+                    "title": title,
+                    "content": html,
+                    "status": status,
+                    "tags": tag_ids,
+                });
+                if !cat_ids.is_empty() {
+                    body["categories"] = serde_json::json!(cat_ids);
+                }
+                if let Some(d) = req.date.as_deref().filter(|d| !d.trim().is_empty()) {
+                    body["date"] = serde_json::json!(d.trim());
+                }
+                let url = match prev {
+                    Some(id) => format!("{b}/wp-json/wp/v2/posts/{id}"),
+                    None => format!("{b}/wp-json/wp/v2/posts"),
+                };
+                let v: serde_json::Value =
+                    ok(self.wp(self.http.post(url)).json(&body).send().map_err(e)?)?
+                        .json()
+                        .map_err(e)?;
+                Ok((v["link"].as_str().map(String::from), v["id"].as_u64()))
             }
             Kind::Ghost => {
                 let v: serde_json::Value = ok(self
@@ -391,7 +435,7 @@ impl Ctx<'_> {
                     .map_err(e)?)?
                 .json()
                 .map_err(e)?;
-                Ok(v["posts"][0]["url"].as_str().map(String::from))
+                Ok((v["posts"][0]["url"].as_str().map(String::from), None))
             }
             Kind::MicroBlog => {
                 let mut form: Vec<(&str, String)> = vec![
@@ -412,10 +456,13 @@ impl Ctx<'_> {
                     .form(&form)
                     .send()
                     .map_err(e)?)?;
-                Ok(r.headers()
-                    .get("location")
-                    .and_then(|h| h.to_str().ok())
-                    .map(String::from))
+                Ok((
+                    r.headers()
+                        .get("location")
+                        .and_then(|h| h.to_str().ok())
+                        .map(String::from),
+                    None,
+                ))
             }
         }
     }
@@ -538,7 +585,32 @@ impl AppState {
                 &format!("<img src=\"{}\"", esc_attr(&url)),
             );
         }
-        let url = ctx.post(&title, &html, req.draft, &req.tags)?;
+        // 다시 올리기: 이 계정에 올린 기록이 있으면 그 글을 고친다
+        let first = req.paths[0].clone();
+        let prev = if req.update {
+            self.lib
+                .load_sheet(Path::new(&first))
+                .ok()
+                .and_then(|(i, _)| i.published.into_iter().find(|r| r.account == acc.id))
+                .and_then(|r| r.post_id)
+        } else {
+            None
+        };
+        let (url, post_id) = ctx.post(&title, &html, req.draft, &req.tags, req, prev)?;
+        // 첫 시트에 발행 기록 (계정마다 마지막 것 하나)
+        let rec = geulbang_core::PublishRecord {
+            account: acc.id.clone(),
+            site: acc.name.clone(),
+            url: url.clone(),
+            post_id: post_id.or(prev),
+            date: crate::ops::now_rfc3339(),
+            draft: req.draft,
+            scheduled: req.date.clone().filter(|d| !d.trim().is_empty()),
+        };
+        let _ = self.save_info(&first, |i| {
+            i.published.retain(|r| r.account != rec.account);
+            i.published.push(rec);
+        });
         Ok(Published {
             url,
             images: imgs.len(),
@@ -688,11 +760,22 @@ mod tests {
                     title: String::new(),
                     draft: true,
                     tags: vec!["바다".into()],
+                    categories: vec![],
+                    date: None,
+                    update: false,
                 },
                 &keys,
             )
             .unwrap();
         assert_eq!(out.url.as_deref(), Some("https://blog.example/?p=5"));
+        // 발행 기록이 첫 시트에 남음
+        let (info, _) = st.lib.load_sheet(Path::new(&row.path)).unwrap();
+        assert_eq!(info.published.len(), 1);
+        assert_eq!(info.published[0].post_id, Some(5));
+        assert_eq!(
+            info.published[0].url.as_deref(),
+            Some("https://blog.example/?p=5")
+        );
         assert_eq!(out.images, 1);
         let seen = seen.lock().unwrap();
         let post = seen.iter().find(|(l, _, _)| l.contains("/posts")).unwrap();
@@ -748,6 +831,9 @@ mod tests {
                     title: "제목".into(),
                     draft: false,
                     tags: vec![],
+                    categories: vec![],
+                    date: None,
+                    update: false,
                 },
                 &keys,
             )
@@ -774,6 +860,9 @@ mod tests {
                     title: "제목".into(),
                     draft: true,
                     tags: vec!["일기".into()],
+                    categories: vec![],
+                    date: None,
+                    update: false,
                 },
                 &keys,
             )

@@ -724,3 +724,16 @@ html.img-gray .gb-imgprev img, html.img-gray .gb-imgprev video { filter: graysca
 .sec-order button { border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); width: 26px; height: 22px; cursor: pointer; }
 .sec-order button:disabled { opacity: .3; cursor: default; }
 .edit.edit-light { --btn-bg: color-mix(in srgb, var(--text) 6%, var(--bg)); --btn-line: color-mix(in srgb, var(--text) 10%, transparent); --btn-ink: color-mix(in srgb, var(--text) 78%, transparent); --btn-bg-solid: #fff; --selbg: rgba(84, 140, 235, .28); }
+
+/* 그룹 목표 (목록 머리) */
+.group-goal { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--muted); margin-left: 8px; }
+/* 진행 이미지·발행 정보 */
+.share-row { display: flex; align-items: center; gap: 6px; padding: 8px 16px 0; }
+.share-row button { border: 1px solid var(--line); background: none; color: var(--text); border-radius: 6px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+.pub-list { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
+.pub-list li { display: flex; flex-wrap: wrap; gap: 4px 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.pub-list span { color: var(--muted); }
+.cover-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 손쉬운 사용: 키보드로 옮겨 다닐 때 어디 있는지 보이게 */
+button:focus-visible, a:focus-visible, select:focus-visible, [role="button"]:focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }

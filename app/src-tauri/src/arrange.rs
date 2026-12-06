@@ -77,7 +77,7 @@ impl AppState {
         Ok(s(&to))
     }
 
-    fn group_info(dir: &Path) -> R<GroupInfo> {
+    pub(crate) fn group_info(dir: &Path) -> R<GroupInfo> {
         serde_json::from_slice(&std::fs::read(dir.join("group.json")).map_err(e)?).map_err(e)
     }
 

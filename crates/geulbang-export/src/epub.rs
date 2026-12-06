@@ -42,6 +42,7 @@ pub fn epub(
     id: &str,
     modified: &str,
     style: &crate::ExportStyle,
+    cover: Option<&str>,
 ) -> Vec<u8> {
     let mut images: Vec<(String, String, Vec<u8>)> = Vec::new(); // (원래 경로, 책 안 이름, 바이트)
     let mut pages = Vec::new();
@@ -103,6 +104,26 @@ pub fn epub(
     );
     let mut manifest = String::from("<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>");
     let mut spine = String::new();
+    // 표지 그림 (있으면 맨 앞 쪽 + 책 목록에 보이는 표지)
+    let mut cover_meta = String::new();
+    if let Some((ext, bytes)) = cover.and_then(|p| {
+        let ext = p.rsplit('.').next()?.to_lowercase();
+        media_type(&ext)?;
+        Some((ext, std::fs::read(p).ok()?))
+    }) {
+        let name = format!("images/cover.{ext}");
+        manifest.push_str(&format!(
+            "<item id=\"cover-img\" href=\"{name}\" media-type=\"{}\" properties=\"cover-image\"/><item id=\"cover\" href=\"cover.xhtml\" media-type=\"application/xhtml+xml\"/>",
+            media_type(&ext).unwrap_or("image/png")
+        ));
+        put(&format!("OEBPS/{name}"), &bytes);
+        put(
+            "OEBPS/cover.xhtml",
+            format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"ko\"><head><meta charset=\"utf-8\"/><title>표지</title><style>body{{margin:0;text-align:center}}img{{max-width:100%;max-height:100vh}}</style></head><body epub:type=\"cover\"><img src=\"{name}\" alt=\"표지\"/></body></html>").as_bytes(),
+        );
+        spine.push_str("<itemref idref=\"cover\" linear=\"yes\"/>");
+        cover_meta = "<meta name=\"cover\" content=\"cover-img\"/>".into();
+    }
     let mut nav = String::new();
     for (i, (t, body)) in pages.iter().enumerate() {
         let k = i + 1;
@@ -136,7 +157,7 @@ pub fn epub(
     };
     put(
         "OEBPS/content.opf",
-        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"bookid\" xml:lang=\"ko\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"bookid\">urn:uuid:{id}</dc:identifier><dc:title>{}</dc:title><dc:language>ko</dc:language>{creator}<meta property=\"dcterms:modified\">{modified}</meta></metadata><manifest>{manifest}</manifest><spine>{spine}</spine></package>", esc(title)).as_bytes(),
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"bookid\" xml:lang=\"ko\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"bookid\">urn:uuid:{id}</dc:identifier><dc:title>{}</dc:title><dc:language>ko</dc:language>{creator}<meta property=\"dcterms:modified\">{modified}</meta>{cover_meta}</metadata><manifest>{manifest}</manifest><spine>{spine}</spine></package>", esc(title)).as_bytes(),
     );
     zip.finish().expect("zip").into_inner()
 }
@@ -157,6 +178,7 @@ mod tests {
             "1234",
             "2026-12-05T00:00:00Z",
             &crate::default_style(),
+            Some(png.to_str().unwrap()),
         );
         let mut z = zip::ZipArchive::new(Cursor::new(&b[..])).unwrap();
         assert_eq!(z.by_index(0).unwrap().name(), "mimetype");
@@ -180,6 +202,10 @@ mod tests {
             .unwrap();
         assert!(opf.contains("<dc:creator>도쌤</dc:creator>"));
         assert!(z.by_name("OEBPS/images/img1.png").is_ok());
+        assert!(
+            z.by_name("OEBPS/images/cover.png").is_ok() && z.by_name("OEBPS/cover.xhtml").is_ok()
+        );
+        assert!(opf.contains("properties=\"cover-image\"") && opf.contains("name=\"cover\""));
         std::fs::remove_file(png).ok();
     }
 }

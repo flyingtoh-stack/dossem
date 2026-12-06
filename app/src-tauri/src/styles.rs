@@ -2,6 +2,7 @@
 
 use crate::ops::{e, AppState, R};
 use geulbang_export::{default_style, presets, ExportStyle};
+use std::path::Path;
 
 impl AppState {
     fn styles_file(&self) -> std::path::PathBuf {
@@ -52,6 +53,25 @@ impl AppState {
         let json = serde_json::to_string_pretty(&all).map_err(e)?;
         geulbang_store::write_atomic(&self.styles_file(), json.as_bytes()).map_err(e)?;
         Ok(s)
+    }
+
+    /// 스타일 하나를 파일로 (.gbstyle = JSON)
+    pub fn export_style_file(&self, id: &str, dest: &str) -> R<()> {
+        let s = self.export_style(id);
+        geulbang_store::write_atomic(
+            Path::new(dest),
+            serde_json::to_string_pretty(&s).map_err(e)?.as_bytes(),
+        )
+        .map_err(e)
+    }
+
+    /// 스타일 파일 가져오기 → 내 스타일로 저장
+    pub fn import_style_file(&self, file: &str) -> R<ExportStyle> {
+        let mut s: ExportStyle = serde_json::from_slice(&std::fs::read(file).map_err(e)?)
+            .map_err(|_| "글방 내보내기 스타일 파일이 아닙니다".to_string())?;
+        s.id = String::new();
+        s.builtin = false;
+        self.save_export_style(s)
     }
 
     pub fn delete_export_style(&self, id: &str) -> R<()> {
