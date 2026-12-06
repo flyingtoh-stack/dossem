@@ -200,6 +200,57 @@ fn share_targets(path: String) -> Vec<share::ShareTarget> {
 fn share_perform(path: String, id: usize) -> R<()> {
     share::perform(&path, id)
 }
+/// 이 창의 맥 NSView (공유 메뉴를 띄울 자리)
+fn view_ptr(w: &tauri::WebviewWindow) -> *mut std::ffi::c_void {
+    #[cfg(target_os = "macos")]
+    {
+        w.ns_view().unwrap_or(std::ptr::null_mut())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = w;
+        std::ptr::null_mut()
+    }
+}
+/// 맥 기본 공유 메뉴 (파일 하나) — (x, y)는 창 안 위치
+#[tauri::command]
+fn share_picker(window: tauri::WebviewWindow, path: String, x: f64, y: f64) -> R<()> {
+    share::picker(view_ptr(&window), &path, x, y)
+}
+/// 프로젝트 공유: 프로젝트 파일(.gbproject)로 묶어 맥 기본 공유 메뉴로 (Ulysses ••• › 공유…)
+#[tauri::command]
+fn share_project(
+    app: tauri::AppHandle,
+    st: State<AppState>,
+    window: tauri::WebviewWindow,
+    project: String,
+    name: String,
+    x: f64,
+    y: f64,
+) -> R<()> {
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|x| x.to_string())?
+        .join("share-project");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+    let safe: String = name
+        .chars()
+        .map(|c| if "/\\:*?\"<>|".contains(c) { '-' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_string();
+    let safe = if safe.is_empty() {
+        "프로젝트".to_string()
+    } else {
+        safe
+    };
+    let dest = dir.join(format!("{safe}.gbproject"));
+    let dest = dest.to_string_lossy().into_owned();
+    st.export_project(&project, &dest)?;
+    share::picker(view_ptr(&window), &dest, x, y)
+}
 #[tauri::command]
 fn share_mail(path: String) -> R<()> {
     share::mail(&path)
@@ -783,6 +834,8 @@ pub fn run() {
             group_meta,
             group_to_project,
             export_project,
+            share_picker,
+            share_project,
             import_project,
             backup_list,
             backup_sheets,

@@ -1,6 +1,7 @@
 // 에디터 실시간 마크업: Rust 해석기(WASM)가 준 결과로 꾸민다. 한글 조합 중에는 다시 해석하지 않는다.
-import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, layer, RectangleMarker, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { EditorSelection, Prec, RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
+import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
+import { Prec, RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
+import { attachImageTools, splitDest, splitLook, type ImgLook } from './imageTools';
 import { MathWidget } from './rich';
 import init, { analyze, sentences, text_stats } from './wasm/geulbang_markup_wasm.js';
 
@@ -83,27 +84,59 @@ class FootnoteWidget extends WidgetType {
   }
 }
 
-/** 본문 그림 미리보기 (그림 줄 아래) */
+/** 본문 그림 미리보기 (그림 줄 아래) — 누르면 크기·위치 막대, 모서리 끌어 크기, 잡고 끌어 옮기기 */
 class ImageWidget extends WidgetType {
-  constructor(readonly src: string) {
+  constructor(
+    readonly src: string,
+    readonly look: ImgLook,
+    readonly onEdit?: (el: HTMLElement) => void,
+  ) {
     super();
   }
   eq(o: ImageWidget) {
-    return o.src === this.src;
+    return o.src === this.src && o.look.w === this.look.w && o.look.a === this.look.a;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const wrap = document.createElement('span');
-    wrap.className = 'gb-imgprev';
+    wrap.className = 'gb-imgprev gb-img';
+    wrap.dataset.a = this.look.a ?? 'left';
+    if (this.look.w) {
+      wrap.classList.add('sized');
+      wrap.style.width = `${this.look.w}%`;
+    }
+    wrap.title = '누르면 크기·위치 막대 · 잡고 끌면 옮기기 · 아래 모서리를 끌면 크기';
     const img = document.createElement('img');
     img.src = this.src;
     img.alt = '';
+    img.draggable = false;
     img.onerror = () => wrap.classList.add('broken');
     wrap.appendChild(img);
+    attachImageTools(view, wrap, this.look, imageRangeAt, this.onEdit);
     return wrap;
   }
+  // 그림 위 마우스는 그림 도구가 직접 받는다 (에디터 커서가 움직이지 않게)
   ignoreEvent() {
-    return false;
+    return true;
   }
+}
+
+/** 그림 미리보기 요소 → 그 그림의 원문 범위와 내용 */
+function imageRangeAt(view: EditorView, el: HTMLElement) {
+  let pos: number;
+  try {
+    pos = view.posAtDOM(el);
+  } catch {
+    return null;
+  }
+  const line = view.state.doc.lineAt(pos);
+  const off = pos - line.from;
+  const spans = parse(line.text).flatMap((l) => l.i as unknown as Span[]);
+  const sp = spans.filter((x) => x.k === 'image' && x.s <= off && x.e >= off).sort((a, b) => Math.abs(a.e - off) - Math.abs(b.e - off))[0];
+  if (!sp) return null;
+  const extra = sp.xs != null && sp.xe != null ? line.text.slice(sp.xs, sp.xe) : '';
+  const [url, title] = splitDest(extra);
+  const { look, caption } = splitLook(title);
+  return { from: line.from + sp.s, to: line.from + sp.e, alt: line.text.slice(sp.ts, sp.te), url, look, caption };
 }
 
 /** 동영상 미리보기 (![](영상.mp4)) */
@@ -132,6 +165,8 @@ class VideoWidget extends WidgetType {
 export interface MarkupOptions {
   /** 그림 경로 → 화면에 보일 주소 (없으면 미리보기 안 함) */
   image?(raw: string): string | null;
+  /** 그림 막대의 ‘설명…’ → 그림 편집 창 */
+  imageEdit?(el: HTMLElement): void;
 }
 
 const syntax = Decoration.mark({ class: 'gb-syntax' });
@@ -178,9 +213,9 @@ function build(view: EditorView, lines: Line[], opts: MarkupOptions): Decoration
         continue;
       }
       if (m.k === 'image' && opts.image && m.xs != null && m.xe != null) {
-        const raw = doc.sliceString(m.xs, m.xe).split(' "')[0].trim();
+        const [raw, title] = splitDest(doc.sliceString(m.xs, m.xe));
         const src = opts.image(raw);
-        if (src) marks.push([m.e, m.e, Decoration.widget({ widget: /\.(mp4|m4v|mov|webm)$/i.test(raw) ? new VideoWidget(src) : new ImageWidget(src), side: 1 })]);
+        if (src) marks.push([m.e, m.e, Decoration.widget({ widget: /\.(mp4|m4v|mov|webm)$/i.test(raw) ? new VideoWidget(src) : new ImageWidget(src, splitLook(title).look, opts.imageEdit), side: 1 })]);
       }
       if (m.ts > m.s) marks.push([m.s, m.ts, syntax]);
       if (m.te > m.ts) marks.push([m.ts, m.te, Decoration.mark({ class: `gb-${m.k}` })]);
@@ -491,23 +526,46 @@ export function focusMode(getHighlight: () => Highlight, getMarker: () => boolea
 }
 
 /** 고정 스크롤(타이프라이터): 지금 줄을 화면 위·가운데·아래에. ‘자유’는 쓸 때만 고정 */
-export function fixedScroll(get: () => Fixed): Extension {
-  return EditorView.updateListener.of((u) => {
-    const mode = get();
-    if (mode === 'off') return;
-    if (!(u.docChanged || (u.selectionSet && mode !== 'variable'))) return;
-    if (u.view.composing && !u.docChanged) return;
-    const head = u.state.selection.main.head;
-    const ratio = mode === 'top' ? 0.25 : mode === 'bottom' ? 0.72 : 0.5;
-    requestAnimationFrame(() => {
-      const coords = u.view.coordsAtPos(head);
-      const sc = u.view.scrollDOM;
-      if (!coords) return;
-      const rect = sc.getBoundingClientRect();
-      const target = rect.top + sc.clientHeight * ratio;
-      sc.scrollTop += coords.top - target;
-    });
+function scrollerOf(view: EditorView): HTMLElement {
+  // ‘본문 전체’(붙여 보기)에서는 에디터 바깥 상자가 스크롤된다
+  const sc = view.scrollDOM;
+  if (sc.scrollHeight > sc.clientHeight + 1) return sc;
+  return (view.dom.closest('.glue') as HTMLElement | null) ?? sc;
+}
+function placeLine(view: EditorView, mode: Fixed, smooth = false) {
+  if (mode === 'off') return;
+  const head = view.state.selection.main.head;
+  const ratio = mode === 'top' ? 0.25 : mode === 'bottom' ? 0.72 : 0.5;
+  requestAnimationFrame(() => {
+    const coords = view.coordsAtPos(head);
+    if (!coords) return;
+    const sc = scrollerOf(view);
+    const rect = sc.getBoundingClientRect();
+    const target = rect.top + sc.clientHeight * ratio;
+    const dy = coords.top - target;
+    if (Math.abs(dy) < 1) return;
+    if (smooth) sc.scrollTo({ top: sc.scrollTop + dy, behavior: 'smooth' });
+    else sc.scrollTop += dy;
   });
+}
+export function fixedScroll(get: () => Fixed): Extension {
+  const mode0 = get();
+  return [
+    // 위·아래에 여백을 두어 글 처음·끝에서도 지금 줄이 정한 자리에 오게 (Ulysses처럼)
+    EditorView.editorAttributes.of({ class: mode0 === 'off' ? '' : `gb-tw gb-tw-${mode0}` }),
+    // 켜는 순간 지금 줄을 바로 그 자리로
+    ViewPlugin.define((view) => {
+      if (mode0 !== 'off') setTimeout(() => placeLine(view, get(), true), 30);
+      return {};
+    }),
+    EditorView.updateListener.of((u) => {
+      const mode = get();
+      if (mode === 'off') return;
+      if (!(u.docChanged || (u.selectionSet && mode !== 'variable'))) return;
+      if (u.view.composing && !u.docChanged) return;
+      placeLine(u.view, mode);
+    }),
+  ];
 }
 
 /** ⌘(Ctrl)+클릭으로 링크 열기 — [글](주소) 또는 맨 주소. 글방 안 링크(시트·.md)도 넘긴다 */
@@ -537,33 +595,95 @@ export function linkClick(onOpen: (url: string) => void): Extension {
 
 
 // ---------- 한글 조합 중 파란 밑줄 (Ulysses처럼) ----------
-// 글 내용·꾸밈은 건드리지 않고 따로 그리는 층(layer)에만 그린다 — 조합을 방해하지 않게.
-const composeStart = new WeakMap<EditorView, number>();
-export const composeUnderline: Extension = [
-  EditorView.domEventHandlers({
-    compositionstart(_e, view) {
-      composeStart.set(view, view.state.selection.main.from);
-      return false;
-    },
-    compositionend(_e, view) {
-      composeStart.delete(view);
-      return false;
-    },
-  }),
-  layer({
-    above: true,
-    class: 'gb-compose-layer',
-    update: (u) => u.docChanged || u.selectionSet || u.viewportChanged || u.focusChanged || u.transactions.length > 0,
-    markers(view) {
-      const a = composeStart.get(view);
-      if (a == null || !view.composing) return [];
-      const b = view.state.selection.main.head;
-      if (b <= a || b > view.state.doc.length) return [];
-      try {
-        return RectangleMarker.forRange(view, 'gb-compose-ul', EditorSelection.range(a, b));
-      } catch {
-        return [];
-      }
-    },
-  }),
-];
+// 에디터 상태·꾸밈은 전혀 건드리지 않는다. 브라우저가 실제로 보여 주는 조합 중 글자(DOM)의 위치를 재서
+// 화면 맨 위 투명 판에 파란 줄만 그린다 — 맥 한글 입력기와 부딪히지 않게.
+class ComposeLine {
+  box: HTMLDivElement;
+  data = '';
+  on = false;
+  raf = 0;
+  off: (() => void)[] = [];
+  constructor(readonly view: EditorView) {
+    this.box = document.createElement('div');
+    this.box.className = 'gb-compose-box';
+    document.body.appendChild(this.box);
+    const el = view.contentDOM;
+    const add = (t: string, f: (e: Event) => void) => {
+      el.addEventListener(t, f, true);
+      this.off.push(() => el.removeEventListener(t, f, true));
+    };
+    add('compositionstart', () => {
+      this.on = true;
+      this.data = '';
+      this.loop();
+    });
+    add('compositionupdate', (e) => {
+      this.on = true;
+      this.data = (e as CompositionEvent).data ?? '';
+      this.loop();
+    });
+    add('compositionend', () => this.stop());
+    add('blur', () => this.stop());
+  }
+  loop() {
+    if (this.raf) return;
+    const tick = () => {
+      this.raf = 0;
+      if (!this.on) return this.clear();
+      this.draw();
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+  stop() {
+    this.on = false;
+    this.data = '';
+    this.clear();
+  }
+  clear() {
+    if (this.box.firstChild) this.box.replaceChildren();
+  }
+  /** 조합 중 글자의 화면 위치 */
+  rects(): DOMRect[] {
+    const sel = document.getSelection();
+    if (!sel || !sel.focusNode || !this.view.contentDOM.contains(sel.focusNode)) return [];
+    if (!sel.isCollapsed && sel.rangeCount) return [...sel.getRangeAt(0).getClientRects()];
+    const n = this.data.length;
+    if (!n) return [];
+    let node: Node | null = sel.focusNode;
+    let off = sel.focusOffset;
+    if (node.nodeType !== Node.TEXT_NODE) {
+      // 요소 안 위치면 바로 앞 글자 마디의 끝으로
+      let c: Node | null = node.childNodes[off - 1] ?? null;
+      while (c && c.nodeType !== Node.TEXT_NODE) c = c.lastChild;
+      if (!c) return [];
+      node = c;
+      off = (c as Text).data.length;
+    }
+    const t = (node as Text).data;
+    let start = off - n;
+    if (start < 0 || t.slice(start, off) !== this.data) {
+      const i = t.lastIndexOf(this.data, off);
+      start = i >= 0 ? i : Math.max(0, off - n);
+    }
+    const r = document.createRange();
+    r.setStart(node, start);
+    r.setEnd(node, Math.min(t.length, start + n));
+    return [...r.getClientRects()];
+  }
+  draw() {
+    const rs = this.rects().filter((r) => r.width > 0);
+    const kids = rs.map((r) => {
+      const d = document.createElement('div');
+      d.style.cssText = `left:${r.left}px;top:${r.bottom - 1}px;width:${r.width}px`;
+      return d;
+    });
+    this.box.replaceChildren(...kids);
+  }
+  destroy() {
+    cancelAnimationFrame(this.raf);
+    for (const f of this.off) f();
+    this.box.remove();
+  }
+}
+export const composeUnderline: Extension = ViewPlugin.fromClass(ComposeLine);

@@ -54,6 +54,37 @@ mod mac {
         Ok(())
     }
 
+    thread_local! {
+        /// 떠 있는 공유 메뉴 (닫힐 때까지 붙잡아 둔다)
+        static PICKER: std::cell::RefCell<Option<Retained<objc2_app_kit::NSSharingServicePicker>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// 맥 기본 공유 메뉴 (AirDrop·Mail·메시지·메모·카카오톡… · 복사하기 · 확장 프로그램 편집)
+    /// `view`는 창의 NSView, (x, y)는 창 안 위치(위에서부터). 주 스레드에서 불러야 한다.
+    pub fn picker(view: *mut std::ffi::c_void, path: &str, x: f64, y: f64) -> Result<(), String> {
+        use objc2::AllocAnyThread;
+        use objc2_app_kit::{NSSharingServicePicker, NSView};
+        use objc2_foundation::{NSPoint, NSRect, NSRectEdge, NSSize};
+        if objc2_foundation::MainThreadMarker::new().is_none() {
+            return Err("공유 메뉴는 주 스레드에서만 열 수 있습니다".into());
+        }
+        if view.is_null() {
+            return Err("창을 찾지 못했습니다".into());
+        }
+        // SAFETY: 타우리가 준 이 창의 NSView 포인터 (창이 살아 있는 동안 유효)
+        let view: &NSView = unsafe { &*(view as *const NSView) };
+        let it = items(path);
+        let p =
+            unsafe { NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &it) };
+        let h = view.bounds().size.height;
+        let vy = if view.isFlipped() { y } else { h - y };
+        let rect = NSRect::new(NSPoint::new(x, vy), NSSize::new(1.0, 1.0));
+        p.showRelativeToRect_ofView_preferredEdge(rect, view, NSRectEdge::MinY);
+        PICKER.with(|c| *c.borrow_mut() = Some(p));
+        Ok(())
+    }
+
     pub fn mail(path: &str) -> Result<(), String> {
         let s = NSSharingService::sharingServiceNamed(unsafe { NSSharingServiceNameComposeEmail })
             .ok_or("Mail을 쓸 수 없습니다")?;
@@ -107,6 +138,19 @@ pub fn perform(path: &str, id: usize) -> Result<(), String> {
     {
         let _ = (path, id);
         Err("공유는 맥에서만 됩니다".into())
+    }
+}
+
+/// 맥 기본 공유 메뉴 띄우기 (맥이 아니면 오류)
+pub fn picker(view: *mut std::ffi::c_void, path: &str, x: f64, y: f64) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        mac::picker(view, path, x, y)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (view, path, x, y);
+        Err("공유 메뉴는 맥에서만 됩니다".into())
     }
 }
 

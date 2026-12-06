@@ -6,7 +6,7 @@ import { clearPages, renderPages } from './paged';
 
 type Fmt = 'pdf' | 'docx' | 'epub' | 'rtf' | 'html' | 'md' | 'textpack' | 'txt';
 
-export function ExportPreview({ format, styleId, author, target, fit }: { format: Fmt; styleId: string; author: string; target(): { paths: string[]; title: string; more?: boolean }; /** 쪽을 창 너비에 꽉 맞춤 (간단 화면, Ulysses처럼) */ fit?: boolean }) {
+export function ExportPreview({ format, styleId, author, target, fit, bar }: { format: Fmt; styleId: string; author: string; target(): { paths: string[]; title: string; more?: boolean }; /** 쪽을 창 너비에 꽉 맞춤 (간단 화면, Ulysses처럼) */ fit?: boolean; /** 맞춤이어도 위 막대(쪽 수·양면 펼침)를 보임 (고급 화면) */ bar?: boolean }) {
   const paged = !['md', 'txt', 'textpack'].includes(format);
   const [spread, setSpread] = useState(false);
   const [pages, setPages] = useState(0);
@@ -75,7 +75,7 @@ export function ExportPreview({ format, styleId, author, target, fit }: { format
 
   return (
     <div className="export-preview">
-      <div className="pv-bar" hidden={fit}>
+      <div className="pv-bar" hidden={fit && !bar}>
         <span className="hint small">{busy ? (paged ? '쪽을 나누는 중…' : '만드는 중…') : paged ? `${pages}쪽${t.more ? ' (앞 시트 3개만 미리보기)' : ''}` : `${text.length.toLocaleString()}자${t.more ? ' (앞 시트 3개만)' : ''}`}</span>
         <span className="grow" />
         {paged && (

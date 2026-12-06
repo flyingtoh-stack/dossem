@@ -300,6 +300,10 @@ export interface Api {
   shareTargets(path: string): Promise<{ id: number; title: string }[]>;
   sharePerform(path: string, id: number): Promise<void>;
   shareMail(path: string): Promise<void>;
+  /** 맥 기본 공유 메뉴 (파일 하나, 창 안 x·y 자리) */
+  sharePicker(path: string, x: number, y: number): Promise<void>;
+  /** 프로젝트를 .gbproject로 묶어 맥 기본 공유 메뉴로 */
+  shareProject(project: string, name: string, x: number, y: number): Promise<void>;
   /** 이 파일을 열 수 있는 앱들 */
   openWithApps(path: string): Promise<{ name: string; path: string }[]>;
   openWith(path: string, app: string): Promise<void>;
@@ -568,6 +572,8 @@ const tauriApi: Api = {
   shareTargets: (path) => invoke("share_targets", { path }),
   sharePerform: (path, id) => invoke("share_perform", { path, id }),
   shareMail: (path) => invoke("share_mail", { path }),
+  sharePicker: (path, x, y) => invoke("share_picker", { path, x, y }),
+  shareProject: (project, name, x, y) => invoke("share_project", { project, name, x, y }),
   openWithApps: (path) => invoke("open_with_apps", { path }),
   openWith: (path, app) => invoke("open_with", { path, app }),
   openedRows: () => invoke("opened_rows"),
@@ -1069,6 +1075,12 @@ function memoryApi(): Api {
     shareTargets: async () => [],
     sharePerform: async () => {},
     shareMail: async () => {},
+    sharePicker: async () => {
+      throw new Error("공유 메뉴는 맥 앱에서만 됩니다");
+    },
+    shareProject: async () => {
+      throw new Error("공유 메뉴는 맥 앱에서만 됩니다");
+    },
     openWithApps: async () => [],
     openWith: async () => {},
     openedRows: async () => [],

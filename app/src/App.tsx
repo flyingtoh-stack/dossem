@@ -1337,15 +1337,25 @@ export function App() {
     setDocInfo({ id: r.id, created: r.created, modified: r.modified });
   };
 
-  const renameProject = async () => {
-    if (!project) return;
-    setProjPop(null);
-    const name = await ask("프로젝트 이름", project.name);
-    if (!name?.trim()) return;
-    await api.renameProject(project.path, name);
-    const t = await reloadTree();
-    setProject(t.projects.find((p) => p.path === project.path) ?? null);
+  /** 공유 (Ulysses ••• › 공유…): 맥 기본 공유 메뉴 — AirDrop·Mail·메시지·메모·카카오톡… · 복사하기 · 확장 프로그램 편집 */
+  const shareProject = async (p: { path: string; name: string }, x: number, y: number) => {
+    try {
+      await editor.current?.flush();
+      await api.shareProject(p.path, p.name, x, y);
+    } catch (e) {
+      say(`공유하지 못했습니다: ${e}`);
+    }
   };
+  const shareSheet = async (path: string, title: string, x: number, y: number) => {
+    try {
+      await editor.current?.flush();
+      const file = isTextFile(path) ? path : await api.exportTemp([path], "md", title, styleId);
+      await api.sharePicker(file, x, y);
+    } catch (e) {
+      say(`공유하지 못했습니다: ${e}`);
+    }
+  };
+
 
   const archiveProject = async (path: string, archived: boolean) => {
     setProjPop(null);
@@ -1452,8 +1462,8 @@ export function App() {
   };
 
   // 창에 파일을 끌어 놓기: 그림은 커서 자리에, .md는 그 자리에서 열기
-  const dropRef = useRef<(paths: string[]) => void>(() => {});
-  dropRef.current = (paths: string[]) => {
+  const dropRef = useRef<(paths: string[], at?: { x: number; y: number }) => void>(() => {});
+  dropRef.current = (paths: string[], at?: { x: number; y: number }) => {
     void (async () => {
       const imgs = paths.filter((p) =>
         /\.(png|jpe?g|gif|webp|svg|heic|bmp)$/i.test(p),
@@ -1470,7 +1480,10 @@ export function App() {
         let ins = "";
         for (const f of imgs)
           ins += `![](${await api.copyImage(current.path, f)})\n`;
-        editor.current?.insert(ins);
+        // 놓은 자리(줄 앞·뒤)에, 에디터 밖에 놓았으면 커서 자리에
+        if (!at || !editor.current?.insertAt(at.x, at.y, ins))
+          editor.current?.insert(ins);
+        say(`그림 ${imgs.length}개를 넣었습니다 — 그림을 누르면 크기·위치를 바꿀 수 있습니다`);
       } else if (texts.length) {
         // 끌어 놓은 .md 파일은 모두 ‘파일 열기’에 넣고 첫 파일을 연다
         for (const f of texts.slice(1).reverse()) await api.openFile(f).catch(() => "");
@@ -1488,7 +1501,12 @@ export function App() {
     void import("@tauri-apps/api/webview").then(({ getCurrentWebview }) =>
       getCurrentWebview()
         .onDragDropEvent((e) => {
-          if (e.payload.type === "drop") dropRef.current(e.payload.paths);
+          if (e.payload.type === "drop") {
+            // 놓은 위치 (물리 픽셀 → 화면 좌표)
+            const r = window.devicePixelRatio || 1;
+            const p = e.payload.position;
+            dropRef.current(e.payload.paths, p ? { x: p.x / r, y: p.y / r } : undefined);
+          }
         })
         .then((f) => (off = f)),
     );
@@ -1899,11 +1917,12 @@ export function App() {
         return setPrefs((p) => {
           const on = !p.typewriterOff && (p.fixed !== "off" || p.highlight !== "off");
           if (on) return { ...p, typewriterOff: true };
-          // 켤 때 고정 스크롤만 (가운데). 흐리게(강조)는 설정에서 고른 때만
+          // 켤 때 고정 스크롤(가운데) + 현재 줄 표시. 흐리게(강조)는 설정에서 고른 때만
           return {
             ...p,
             typewriterOff: false,
             fixed: p.fixed === "off" ? "middle" : p.fixed,
+            marker: true,
           };
         });
       case "newSheet":
@@ -2242,7 +2261,7 @@ export function App() {
   /** 타자기 모드가 꺼져 있으면 강조·고정 스크롤 없이 */
   const twOn = !prefs.typewriterOff && (prefs.fixed !== "off" || prefs.highlight !== "off");
   const edPrefs = useMemo(
-    () => (prefs.typewriterOff ? { ...prefs, fixed: "off" as const, highlight: "off" as const } : prefs),
+    () => (prefs.typewriterOff ? { ...prefs, fixed: "off" as const, highlight: "off" as const, marker: false } : prefs),
     [prefs],
   );
   const counterText = stats
@@ -2570,8 +2589,17 @@ export function App() {
                   {projPop === "history" && <HistoryChart days={30} />}
                   {projPop === "menu" && (
                     <div className="menu-list">
-                      <button onClick={() => void renameProject()}>
-                        이름 바꾸기…
+                      <button
+                        onClick={() => (
+                          setProjPop(null),
+                          setGroupDlg({
+                            mode: "project",
+                            path: project.path,
+                            draft: { name: project.name, icon: project.icon ?? "book", color: project.color ?? null },
+                          })
+                        )}
+                      >
+                        프로젝트 편집…
                       </button>
                       <button
                         onClick={() => (
@@ -2580,9 +2608,6 @@ export function App() {
                         )}
                       >
                         새 그룹…
-                      </button>
-                      <button onClick={() => setProjPop("stats")}>
-                        목표·통계…
                       </button>
                       <button
                         onClick={() => (setProjPop(null), setExportOpen(true))}
@@ -2602,6 +2627,17 @@ export function App() {
                         {project.archived
                           ? "보관함에서 꺼내기"
                           : "보관함으로 옮기기"}
+                      </button>
+                      <div className="ctx-sep" />
+                      <button
+                        className="share-item"
+                        onClick={(e) => {
+                          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          setProjPop(null);
+                          void shareProject(project, r.left + 12, r.bottom);
+                        }}
+                      >
+                        공유…
                       </button>
                     </div>
                   )}
@@ -2801,6 +2837,7 @@ export function App() {
                                 draft: { name: p.name, icon: p.icon ?? "book", color: p.color ?? null },
                               }),
                           },
+                          { label: "공유…", run: () => void shareProject(p, e.clientX, e.clientY) },
                           {},
                           { label: "보관함으로", run: () => archiveProject(p.path, true) },
                         ])
@@ -5050,6 +5087,8 @@ export function App() {
                   styleId={styleId}
                   author={author}
                   target={exTarget}
+                  fit
+                  bar
                 />
               </div>
             </div>
@@ -5147,6 +5186,9 @@ export function App() {
                     })}
                   >
                     내보내기…
+                  </button>
+                  <button onClick={go(() => shareSheet(r.path, r.title || "글", ctx.x, ctx.y))}>
+                    공유…
                   </button>
                   {!file && (
                     <button

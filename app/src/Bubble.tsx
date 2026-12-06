@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { EditorView } from '@codemirror/view';
 import { parse } from './markup';
+import { imageMarkup, splitDest, splitLook, type ImgLook } from './imageTools';
 
 export type BubbleKind = 'link' | 'footnote' | 'annotation' | 'image';
 export interface BubbleInfo {
@@ -14,15 +15,11 @@ export interface BubbleInfo {
   url: string;
   title: string;
   note: string;
+  /** 그림 크기·위치 (그림만) */
+  look?: ImgLook;
 }
 
 type Sp = { k: string; s: number; e: number; ts: number; te: number; xs: number | null; xe: number | null };
-
-/** 주소 안쪽 `주소 "제목"` 나누기 */
-function splitDest(inside: string): [string, string] {
-  const m = /^\s*(\S+)(?:\s+"(.*)")?\s*$/.exec(inside);
-  return m ? [m[1], m[2] ?? ''] : [inside.trim(), ''];
-}
 
 /** 거품을 눌렀을 때 그 마크업 정보 (거품이 아니면 null) */
 export function bubbleAt(view: EditorView, target: HTMLElement): BubbleInfo | null {
@@ -46,7 +43,10 @@ export function bubbleAt(view: EditorView, target: HTMLElement): BubbleInfo | nu
   const src = line.text;
   const inner = src.slice(sp.ts, sp.te);
   const extra = sp.xs != null && sp.xe != null ? src.slice(sp.xs, sp.xe) : '';
-  const [url, title] = kind === 'link' || kind === 'image' ? splitDest(extra) : ['', ''];
+  const [url, title0] = kind === 'link' || kind === 'image' ? splitDest(extra) : ['', ''];
+  // 그림은 제목 자리 맨 앞의 크기·위치(w=50 a=center)를 따로 두고 캡션만 보여 준다
+  const { look, caption } = kind === 'image' ? splitLook(title0) : { look: undefined, caption: title0 };
+  const title = caption;
   const r = t.getBoundingClientRect();
   return {
     kind,
@@ -58,6 +58,7 @@ export function bubbleAt(view: EditorView, target: HTMLElement): BubbleInfo | nu
     url,
     title,
     note: kind === 'footnote' ? inner : kind === 'annotation' ? extra : '',
+    look,
   };
 }
 
@@ -81,7 +82,7 @@ export function BubblePop({ info, onApply, onRemove, onOpen, onClose }: { info: 
     f.kind === 'link'
       ? `[${f.text}](${dest(f.url, f.title)})`
       : f.kind === 'image'
-        ? `![${f.text}](${dest(f.url, f.title)})`
+        ? imageMarkup(f.text, f.url.trim(), f.look ?? {}, f.title)
         : f.kind === 'footnote'
           ? `^[${f.note}]`
           : `{${f.text}}{>>${f.note}<<}`;
