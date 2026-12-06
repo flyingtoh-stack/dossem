@@ -138,15 +138,17 @@ interface Prefs extends EditorPrefs {
   headingSize?: HeadingSize;
   /** 제목 글꼴 (비우면 본문과 같게) */
   headingFont?: string;
+  /** 0.20.4 크기 맞춤을 한 번 했는가 */
+  sized2004?: boolean;
 }
 type HeadingSize = "S" | "M" | "L" | "XL" | "2XL" | "3XL" | "4XL";
 /** 제목 1 크기 배수 (2·3·4~6 단계는 차례로 작게) */
-const HEADING_SCALE: Record<HeadingSize, number> = { S: 1.1, M: 1.25, L: 1.4, XL: 1.55, "2XL": 1.75, "3XL": 2.0, "4XL": 2.3 };
+const HEADING_SCALE: Record<HeadingSize, number> = { S: 1.25, M: 1.45, L: 1.7, XL: 1.95, "2XL": 2.2, "3XL": 2.5, "4XL": 2.8 };
 const DEFAULT_PREFS: Prefs = {
   highlight: "off",
   marker: false,
   fixed: "off",
-  fontSize: 17,
+  fontSize: 13,
   lineHeight: 1.85,
   previewLines: 2,
   libW: 220,
@@ -196,6 +198,13 @@ function fontCss(f: string): string {
 function loadPrefs(): Prefs {
   try {
     const v = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}");
+    // 0.20.4: 도쌤 요청 — 본문 13, 제목은 고딕 굵게·크게(Ulysses 참조 크기)로 한 번 맞춤
+    if (!v.sized2004) {
+      v.fontSize = 13;
+      v.headingSize = v.headingSize && v.headingSize !== "XL" ? v.headingSize : "4XL";
+      v.headingFont = v.headingFont || "sans";
+      v.sized2004 = true;
+    }
     return {
       ...DEFAULT_PREFS,
       ...v,
@@ -541,10 +550,21 @@ export function App() {
 
   // 어떤 오류든 화면 아래에 보이게 (Mac에서만 나는 문제를 찾기 위해)
   useEffect(() => {
+    // 오류 위치(코드 줄)도 두세 줄 함께 — 다음에 원인을 바로 찾게
+    const where = (err: unknown) => {
+      const st = (err as Error | undefined)?.stack ?? "";
+      const lines = st
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l && !/^(Error|RangeError|TypeError)/.test(l))
+        .slice(0, 3)
+        .map((l) => l.replace(/\(?(?:https?|tauri|asset):\/\/[^/]+\//g, "").replace(/\?[^:)]*/g, ""));
+      return lines.length ? `\n  ↳ ${lines.join("\n  ↳ ")}` : "";
+    };
     const onErr = (e: ErrorEvent) =>
-      setErrors((x) => [...x.slice(-4), String(e.message || e.error)]);
+      setErrors((x) => [...x.slice(-4), `${String(e.message || e.error)}${where(e.error)}`]);
     const onRej = (e: PromiseRejectionEvent) =>
-      setErrors((x) => [...x.slice(-4), String(e.reason?.message ?? e.reason)]);
+      setErrors((x) => [...x.slice(-4), `${String(e.reason?.message ?? e.reason)}${where(e.reason)}`]);
     window.addEventListener("error", onErr);
     window.addEventListener("unhandledrejection", onRej);
     return () => {
@@ -596,12 +616,12 @@ export function App() {
     );
     {
       // 제목 크기·글꼴 (Ulysses: 테마에서 제목 크기 S~4XL)
-      const f = HEADING_SCALE[prefs.headingSize ?? "XL"];
+      const f = HEADING_SCALE[prefs.headingSize ?? "4XL"];
       const st = document.documentElement.style;
       st.setProperty("--h1", `${f}em`);
-      st.setProperty("--h2", `${(1 + (f - 1) * 0.6).toFixed(3)}em`);
-      st.setProperty("--h3", `${(1 + (f - 1) * 0.35).toFixed(3)}em`);
-      st.setProperty("--h4", `${(1 + (f - 1) * 0.2).toFixed(3)}em`);
+      st.setProperty("--h2", `${(1 + (f - 1) * 0.34).toFixed(3)}em`);
+      st.setProperty("--h3", `${(1 + (f - 1) * 0.2).toFixed(3)}em`);
+      st.setProperty("--h4", `${(1 + (f - 1) * 0.1).toFixed(3)}em`);
       st.setProperty("--heading-font", prefs.headingFont ? fontCss(prefs.headingFont) : "inherit");
     }
     document.documentElement.style.setProperty("--indent", `${prefs.indent}em`);
@@ -1846,7 +1866,7 @@ export function App() {
           fontSize: Math.max(11, p.fontSize - 1),
         }));
       case "zoomReset":
-        return setPrefs((p) => ({ ...p, fontSize: 17 }));
+        return setPrefs((p) => ({ ...p, fontSize: 13 }));
       case "panes3":
         return (setPanes(3), setHideUI(false));
       case "panes2":
@@ -4232,17 +4252,43 @@ export function App() {
             {sTab === "editor" && (
             <>
             <label>
-              글자 크기{" "}
+              본문 크기{" "}
               <input
                 type="range"
-                min={13}
-                max={26}
+                min={10}
+                max={30}
                 value={prefs.fontSize}
                 onChange={(e) =>
                   setPrefs({ ...prefs, fontSize: +e.target.value })
                 }
               />{" "}
-              {prefs.fontSize}px
+              {prefs.fontSize}
+            </label>
+            <label>
+              제목 크기 (#){" "}
+              <select value={prefs.headingSize ?? "4XL"} onChange={(e) => setPrefs({ ...prefs, headingSize: e.target.value as HeadingSize })}>
+                {(["S", "M", "L", "XL", "2XL", "3XL", "4XL"] as const).map((k) => (
+                  <option key={k} value={k}>
+                    {k}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              제목 글꼴 (#)
+              <select value={prefs.headingFont ?? ""} onChange={(e) => setPrefs({ ...prefs, headingFont: e.target.value })} style={{ fontFamily: prefs.headingFont ? fontCss(prefs.headingFont) : undefined }}>
+                <option value="">본문과 같게</option>
+                <option value="serif">명조 (바탕)</option>
+                <option value="sans">고딕</option>
+                <option value="mono">고정폭</option>
+                <option value="ggbatang">경기천년바탕</option>
+                <option value="ggtitle">경기천년제목</option>
+                {(sysFonts ?? []).map((f) => (
+                  <option key={f.family} value={`sys:${f.family}`}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
             </label>
             <label>
               행 폭{" "}
@@ -4258,7 +4304,7 @@ export function App() {
               {prefs.lineWidth}em
             </label>
             <label>
-              글꼴
+              본문 글꼴
               <select
                 value={prefs.font}
                 onChange={(e) => setPrefs({ ...prefs, font: e.target.value })}
@@ -5397,7 +5443,7 @@ export function App() {
           size={prefs.fontSize}
           lineHeight={prefs.lineHeight}
           lineWidth={prefs.lineWidth}
-          headingSize={prefs.headingSize ?? "XL"}
+          headingSize={prefs.headingSize ?? "4XL"}
           headingFont={prefs.headingFont ?? ""}
           fonts={sysFonts}
           fontCss={fontCss}
