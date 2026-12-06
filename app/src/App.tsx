@@ -890,7 +890,12 @@ export function App() {
   };
 
   const openFiles = async () => {
-    const fs = await api.pickFiles();
+    let fs: string[] = [];
+    try {
+      fs = await api.pickFiles();
+    } catch (e) {
+      return say(`파일 고르는 창을 열지 못했습니다: ${e}`);
+    }
     // 여러 개를 골라도 모두 ‘파일 열기’에 넣고 첫 파일을 연다
     for (const f of fs.slice(1).reverse()) await api.openFile(f).catch(() => "");
     if (fs.length) await openExternalFile(fs[0]);
@@ -1394,7 +1399,11 @@ export function App() {
         for (const f of imgs)
           ins += `![](${await api.copyImage(current.path, f)})\n`;
         editor.current?.insert(ins);
-      } else if (texts.length) await openExternalFile(texts[0]);
+      } else if (texts.length) {
+        // 끌어 놓은 .md 파일은 모두 ‘파일 열기’에 넣고 첫 파일을 연다
+        for (const f of texts.slice(1).reverse()) await api.openFile(f).catch(() => "");
+        await openExternalFile(texts[0]);
+      }
       else if (paths.length && current) {
         setExtras(await api.attachFiles(current.path, paths));
         say("첨부파일로 붙였습니다 (대시보드 › 개요)");
@@ -2614,9 +2623,11 @@ export function App() {
                       },
                     ])
                   }
-                  onClick={() =>
-                    pick({ kind: "opened", path: OPENED, name: "파일 열기" })
-                  }
+                  onClick={async () => {
+                    pick({ kind: "opened", path: OPENED, name: "파일 열기" });
+                    // 연 파일이 하나도 없으면 바로 파일 고르는 창 (누르면 무언가 일어나게)
+                    if (!(await api.openedRows().catch(() => [])).length) void openFiles();
+                  }}
                 >
                   <Ico name="open" />
                   <span className="nm">파일 열기</span>
@@ -3048,6 +3059,11 @@ export function App() {
           )}
           <div className="list-head">
             <h2>{place?.name}</h2>
+            {place?.kind === "opened" && (
+              <button className="tb open-more" title="마크다운 파일 열기 (⇧⌘O)" onClick={() => void openFiles()}>
+                ＋ 파일 열기…
+              </button>
+            )}
             {filterKw && (
               <button className="kw-chip" title="키워드 거르기 풀기" onClick={() => setFilterKw(null)}>
                 {filterKw} ✕
@@ -3226,7 +3242,7 @@ export function App() {
                 {place?.kind === "trash"
                   ? "휴지통이 비었습니다"
                   : place?.kind === "opened"
-                    ? "연 파일이 없습니다 — ⇧⌘O 로 마크다운 파일 열기"
+                    ? "연 파일이 없습니다 — 위 ‘＋ 파일 열기…’ 또는 ⇧⌘O, Finder에서 .md 파일을 끌어 놓아도 됩니다"
                     : place?.kind === "external"
                     ? ".md 파일이 없습니다 — ⌘N 으로 새 글"
                     : "시트 없음 — ⌘N 으로 새 시트"}

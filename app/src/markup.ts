@@ -213,10 +213,28 @@ export function liveMarkup(onStats: (s: Stats | null, lines: Line[], text: strin
         onStats(statsOf(view.state.doc.toString()), this.lines, view.state.doc.toString());
         if (!ready) void wasmReady.then(() => view.dispatch({ effects: setLines.of(parse(view.state.doc.toString())) }));
       }
+      stale = false;
       update(u: ViewUpdate) {
         const forced = u.transactions.some((t) => t.effects.some((e) => e.is(setLines)));
-        // 한글 조합 중에는 다시 해석하지 않음 (조합이 끝나면 한 번에)
-        if (u.view.composing && !forced) return;
+        // 한글 조합 중에는 다시 해석하지 않음 (조합이 끝나면 한 번에).
+        // 그동안 꾸밈 위치는 글자 변화에 맞춰 옮겨 두어 엉뚱한 곳이 굵게 보이지 않게 한다.
+        if (u.view.composing && !forced) {
+          if (u.docChanged) {
+            this.decorations = this.decorations.map(u.changes);
+            this.stale = true;
+          }
+          return;
+        }
+        if (this.stale && !u.docChanged && !forced) {
+          // 조합이 끝난 뒤 첫 갱신: 미뤄 둔 해석
+          this.stale = false;
+          const text = u.state.doc.toString();
+          this.lines = parse(text);
+          onStats(statsOf(text), this.lines, text);
+          this.decorations = build(u.view, this.lines, opts);
+          return;
+        }
+        this.stale = false;
         if (u.docChanged || forced) {
           const text = u.state.doc.toString();
           this.lines = parse(text);
@@ -228,7 +246,21 @@ export function liveMarkup(onStats: (s: Stats | null, lines: Line[], text: strin
     },
     { decorations: (v) => v.decorations },
   );
-  return [linesStore, plugin];
+  // 조합이 끝나면 바로 다시 해석 (맥 한글 입력기는 마지막 글자를 조합 중으로 붙잡아 둔다)
+  const afterCompose = EditorView.domEventHandlers({
+    compositionend(_e, view) {
+      setTimeout(() => {
+        if (!view.composing) reparseNow(view);
+      }, 0);
+      return false;
+    },
+  });
+  return [linesStore, plugin, afterCompose];
+}
+
+/** 지금 글을 다시 해석해 꾸밈을 새로 (도구 막대 마크업 뒤 등) */
+export function reparseNow(view: EditorView) {
+  view.dispatch({ effects: setLines.of(parse(view.state.doc.toString())) });
 }
 
 // ---------- 표: 커서가 밖에 있으면 칸으로 보이고, 들어가면 원문(| 칸 |) ----------

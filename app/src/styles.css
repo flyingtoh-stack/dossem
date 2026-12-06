@@ -880,3 +880,4 @@ html.vibrant .dash { background: var(--list) !important; }
 
 /* 끌어 옮기기: 줄의 글자·아이콘이 따로 끌리거나 골라지지 않게 (맥 WebKit) */
 .lib .row, .lib .row *, .list .sheet, .list .sheet * { -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }
+.list-head .open-more { font-size: 12px; padding: 3px 9px; border-radius: 7px; border: 1px solid var(--line); white-space: nowrap; }
