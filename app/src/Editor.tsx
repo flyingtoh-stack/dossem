@@ -114,16 +114,41 @@ function tableTab(dir: 1 | -1) {
   };
 }
 
-/** 표 줄 끝에서 ⏎: 같은 칸 수의 새 줄 */
+/** 표 안에서 ⏎ (Ulysses 방식)
+ *  - 머리 줄에서: 구분 줄(|---|)과 빈 줄을 함께 넣고 첫 칸으로
+ *  - 내용 줄에서(커서가 어디 있든): 같은 칸 수의 새 줄을 아래에 넣고 첫 칸으로
+ *  - 빈 줄에서: 그 빈 줄을 지우고 표 밖 새 문단으로 (표에서 빠져나오기) */
 function tableEnter(view: EditorView, force = false): boolean {
   const { state } = view;
   const sel = state.selection.main;
   const line = state.doc.lineAt(sel.head);
-  if (!tableLine(line.text) || (!force && sel.head !== line.to)) return false;
-  const cells = Math.max(1, line.text.trim().split('|').length - 2);
+  if (!tableLine(line.text)) return false;
+  const isSepLine = (t: string) => /^[\s|:\-]+$/.test(t) && t.includes('-');
+  if (isSepLine(line.text)) return false;
+  const cells = Math.max(1, rowCellCount(line.text));
+  const empty = line.text.trim().replace(/\\\|/g, 'x').split('|').slice(1, -1).every((c) => !c.trim());
+  // (Tab으로 넘어온 것은 빠져나가지 않고 새 줄만)
+  if (empty && !force) {
+    // 빈 줄 지우고 표 아래 빈 문단
+    const prev = line.number > 1 ? state.doc.line(line.number - 1) : null;
+    const from = prev ? prev.to : line.from;
+    view.dispatch({ changes: { from, to: line.to, insert: '\n\n' }, selection: { anchor: from + 2 }, scrollIntoView: true });
+    return true;
+  }
+  const prev = line.number > 1 ? state.doc.line(line.number - 1).text : '';
+  const next = line.number < state.doc.lines ? state.doc.line(line.number + 1).text : '';
+  const header = !tableLine(prev) && !isSepLine(next);
+  const sepRow = `\n|${'---|'.repeat(cells)}`;
   const row = `\n|${'  |'.repeat(cells)}`;
-  view.dispatch({ changes: { from: line.to, insert: row }, selection: { anchor: line.to + 3 }, scrollIntoView: true });
+  const ins = header ? sepRow + row : row;
+  const at = line.to + ins.length - row.length + 3;
+  view.dispatch({ changes: { from: line.to, insert: ins }, selection: { anchor: at }, scrollIntoView: true });
   return true;
+}
+
+/** 표 줄의 칸 수 (`\|`는 칸 나눔 아님) */
+function rowCellCount(t: string): number {
+  return t.trim().replace(/\\\|/g, 'x').split('|').length - 2;
 }
 
 /** 목록 이어 쓰기: 목록 줄에서 ⏎ 하면 같은 기호로 다음 줄, 빈 항목에서 ⏎ 하면 목록 끝 */

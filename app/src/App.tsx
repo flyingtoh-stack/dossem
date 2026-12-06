@@ -84,6 +84,9 @@ type Place =
   | { kind: "external"; path: string; name: string; deep?: boolean }
   | { kind: "filter"; path: string; name: string };
 
+/** 공용 오른쪽 클릭 메뉴 한 줄 (label 없으면 구분선) */
+type MenuItem = { label?: string; run?: () => unknown; danger?: boolean; off?: boolean; key?: string };
+
 /** ‘파일 열기’ 자리 표시 */
 const OPENED = "opened:";
 
@@ -279,6 +282,13 @@ export function App() {
   const [kwPop, setKwPop] = useState(false);
   /** 본문까지 찾은 결과 (경로) */
   const [textHits, setTextHits] = useState<Set<string> | null>(null);
+  /** 공용 오른쪽 클릭 메뉴 (라이브러리 항목·에디터) */
+  const [menu, setMenu] = useState<null | { x: number; y: number; items: MenuItem[] }>(null);
+  const showMenu = (e: React.MouseEvent, items: MenuItem[]) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
   /** 목록 빈 곳 오른쪽 클릭 메뉴 (새 시트·정렬) */
   const [listCtx, setListCtx] = useState<{ x: number; y: number } | null>(null);
   const [toast, setToast] = useState("");
@@ -564,6 +574,17 @@ export function App() {
     },
     [place],
   );
+
+  // 웹 기본 오른쪽 클릭 메뉴(뒤로·새로고침·요소 검사)는 띄우지 않는다 — 입력칸만 맥 기본 메뉴
+  useEffect(() => {
+    const f = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, select")) return;
+      e.preventDefault();
+    };
+    document.addEventListener("contextmenu", f);
+    return () => document.removeEventListener("contextmenu", f);
+  }, []);
 
   // 첫 화면: 문서함 + 버전 + 업데이트 확인(조용히)
   useEffect(() => {
@@ -2095,6 +2116,13 @@ export function App() {
                 });
               }}
               onContextMenu={(e) => {
+                if (kind === "external")
+                  return showMenu(e, [
+                    { label: "새 폴더…", run: () => newSubfolder(n.path) },
+                    ...(depth === 0
+                      ? [{}, { label: "사이드바에서 빼기 (폴더는 그대로)", run: () => detachFolder(n.path) }]
+                      : []),
+                  ]);
                 if (kind !== "group") return;
                 e.preventDefault();
                 setGctx({ x: e.clientX, y: e.clientY, node: n });
@@ -2440,6 +2468,20 @@ export function App() {
                 <button
                   className={`row opened-row${place?.kind === "opened" ? " sel" : ""}`}
                   title="따로 연 마크다운 파일들 (⇧⌘O로 열기)"
+                  onContextMenu={(e) =>
+                    showMenu(e, [
+                      { label: "마크다운 파일 열기…", key: "⇧⌘O", run: openFiles },
+                      {},
+                      {
+                        label: "목록 모두 비우기 (파일은 그대로)",
+                        run: async () => {
+                          for (const r of await api.openedRows()) await api.closeFile(r.path);
+                          if (current && isTextFile(current.path)) setCurrent(null);
+                          if (place?.kind === "opened") void reloadRows();
+                        },
+                      },
+                    ])
+                  }
                   onClick={() =>
                     pick({ kind: "opened", path: OPENED, name: "파일 열기" })
                   }
@@ -2452,6 +2494,7 @@ export function App() {
               <Section id="memo" title="메모">
                 <button
                   className={`row${place?.kind === "filter" && place.path === "builtin:all" ? " sel" : ""}`}
+                  onContextMenu={(e) => showMenu(e, [{ label: "새 필터…", run: () => setFilterEdit({ id: "", name: "", matchAll: true, rules: [{ t: "text", query: "", negate: false }] }) }])}
                   onClick={() =>
                     pick({ kind: "filter", path: "builtin:all", name: "모두" })
                   }
@@ -2463,6 +2506,32 @@ export function App() {
                   className={`row${place?.path === tree.inbox ? " sel" : ""}`}
                   data-drop="box"
                   data-path={tree.inbox}
+                  onContextMenu={(e) =>
+                    showMenu(e, [
+                      {
+                        label: "새 시트",
+                        key: "⌘N",
+                        run: async () => {
+                          const p: Place = { kind: "group", path: tree.inbox, name: "문서함" };
+                          setPlace(p);
+                          const r = await api.newSheet(tree.inbox);
+                          await reloadRows(p);
+                          void reloadTree();
+                          setCurrent({ path: r.path, text: "" });
+                        },
+                      },
+                      { label: "새 그룹…", run: () => newGroup() },
+                      {},
+                      {
+                        label: "문서함 내보내기…",
+                        run: () => {
+                          pick({ kind: "group", path: tree.inbox, name: "문서함" });
+                          setCurrent(null);
+                          setExportOpen(true);
+                        },
+                      },
+                    ])
+                  }
                   onClick={() =>
                     pick({ kind: "group", path: tree.inbox, name: "문서함" })
                   }
@@ -2504,6 +2573,22 @@ export function App() {
                       data-drop="box"
                       data-path={p.main}
                       data-container="1"
+                      onContextMenu={(e) =>
+                        showMenu(e, [
+                          { label: "열기", run: () => (setProject(p), pick({ kind: "group", path: p.main, name: p.name, deep: true })) },
+                          {
+                            label: "이름 바꾸기…",
+                            run: async () => {
+                              const name = await ask("프로젝트 이름", p.name);
+                              if (!name?.trim()) return;
+                              await api.renameProject(p.path, name);
+                              void reloadTree();
+                            },
+                          },
+                          {},
+                          { label: "보관함으로", run: () => archiveProject(p.path, true) },
+                        ])
+                      }
                       onClick={() => (
                         setProject(p),
                         pick({
@@ -2628,6 +2713,18 @@ export function App() {
                   <button
                     key={f.id}
                     className={`row${place?.kind === "filter" && place.path === f.id ? " sel" : ""}`}
+                    onContextMenu={(e) =>
+                      showMenu(
+                        e,
+                        f.id.startsWith("builtin:")
+                          ? [{ label: "새 필터…", run: () => setFilterEdit({ id: "", name: "", matchAll: true, rules: [{ t: "text", query: "", negate: false }] }) }]
+                          : [
+                              { label: "필터 고치기…", run: () => setFilterEdit(filters.find((x) => x.id === f.id) ?? null) },
+                              {},
+                              { label: "필터 지우기", danger: true, run: () => deleteFilter(f.id) },
+                            ],
+                      )
+                    }
                     onClick={() =>
                       pick({ kind: "filter", path: f.id, name: f.name })
                     }
@@ -2647,6 +2744,11 @@ export function App() {
                 <button
                   className={`row${place?.kind === "trash" ? " sel" : ""}`}
                   title="휴지통 (시트를 끌어 놓으면 지움)"
+                  onContextMenu={(e) =>
+                    showMenu(e, [
+                      { label: "휴지통 비우기…", danger: true, off: !tree.trashCount, run: emptyTrash },
+                    ])
+                  }
                   data-drop="box"
                   data-path={tree.trash}
                   onClick={() =>
@@ -3211,7 +3313,54 @@ export function App() {
               </button>
             )}
             {isFile && <div className="file-bar">📄 {current.path}</div>}
-            <div className="ed-row">
+            <div
+              className="ed-row"
+              onContextMenu={(e) => {
+                if (!(e.target as HTMLElement).closest(".cm-editor")) return;
+                const has = !!editor.current?.selection().text;
+                const w = (a: string, z?: string) => () => editor.current?.wrap(a, z);
+                showMenu(e, [
+                  { label: "잘라내기", key: "⌘X", off: !has, run: () => document.execCommand("cut") },
+                  { label: "복사하기", key: "⌘C", off: !has, run: () => document.execCommand("copy") },
+                  {
+                    label: "붙여넣기",
+                    key: "⌘V",
+                    run: async () => {
+                      try {
+                        const t = await navigator.clipboard.readText();
+                        if (t) editor.current?.insert(t);
+                      } catch {
+                        say("⌘V 로 붙여 넣으세요");
+                      }
+                    },
+                  },
+                  {},
+                  { label: "굵게", key: "⌘B", run: w(mk.bold) },
+                  { label: "기울임", key: "⌘I", run: w(mk.italic) },
+                  { label: "하이라이트", run: w(mk.mark) },
+                  { label: "지울 표시", run: w(mk.del) },
+                  { label: "인라인 코멘트", run: w("++") },
+                  { label: "링크", key: "⌘K", run: w("[", "](https://)") },
+                  { label: "각주", run: w("^[", "]") },
+                  { label: "마크업 목록…", key: "⌘9", run: () => act("markup") },
+                  {},
+                  ...(!isFile && has
+                    ? [
+                        {
+                          label: "고른 글을 노트로",
+                          run: () => {
+                            const t = editor.current?.selection().text.trim();
+                            if (t && current) void api.addNote(current.path, t).then((x) => (setExtras(x), say("노트로 붙였습니다 (대시보드 › 노트)")));
+                          },
+                        },
+                      ]
+                    : []),
+                  { label: "쓰기 도구 ✦…", run: () => setAiOpen(true) },
+                  {},
+                  { label: "모두 고르기", key: "⌘A", run: () => (editor.current?.focus(), document.execCommand("selectAll")) },
+                ]);
+              }}
+            >
               <Editor
                 key={current.path}
                 path={current.path}
@@ -4486,6 +4635,41 @@ export function App() {
         </div>
       )}
 
+      {menu && (
+        <div
+          className="ctx-back"
+          onMouseDown={() => setMenu(null)}
+          onContextMenu={(e) => (e.preventDefault(), setMenu(null))}
+        >
+          <div
+            className="ctx-menu menu-list"
+            style={{
+              left: Math.min(menu.x, window.innerWidth - 240),
+              top: Math.min(menu.y, window.innerHeight - 30 - menu.items.length * 30),
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {menu.items.map((it, i) =>
+              it.label ? (
+                <button
+                  key={i}
+                  className={it.danger ? "danger" : ""}
+                  disabled={it.off}
+                  onClick={() => {
+                    setMenu(null);
+                    void it.run?.();
+                  }}
+                >
+                  <span className="grow-l">{it.label}</span>
+                  {it.key && <kbd>{it.key}</kbd>}
+                </button>
+              ) : (
+                <div key={i} className="ctx-sep" />
+              ),
+            )}
+          </div>
+        </div>
+      )}
       {listCtx && (
         <div
           className="ctx-back"

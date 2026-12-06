@@ -821,3 +821,7 @@ html.vibrant .dash { background: var(--list) !important; }
 .kw-chip { font-size: 11.5px; padding: 2px 8px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
 .ctx-label { font-size: 11px; color: var(--muted); padding: 4px 8px 2px; }
 .ctx-menu .ck { display: inline-block; width: 16px; color: var(--accent); }
+.ctx-menu button { display: flex; align-items: center; gap: 10px; }
+.ctx-menu button .grow-l { flex: 1; }
+.ctx-menu button kbd { font: 11.5px var(--sans, -apple-system, sans-serif); color: var(--muted); }
+.ctx-menu button:disabled { opacity: .4; pointer-events: none; }
