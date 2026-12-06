@@ -3127,6 +3127,12 @@ export function App() {
           />
           <div className="list-top" data-tauri-drag-region>
             {panes < 3 && <span className="traffic-space" />}
+            {/* 사이드바를 접었을 때 다시 펴는 단추 (Ulysses처럼 창 단추 옆) */}
+            {panes < 3 && !hideUI && (
+              <button className="tb" title="사이드바 보기 (⌘1)" onClick={() => setPanes(3)}>
+                <Ico name="sidebar" />
+              </button>
+            )}
             <span className="grow" data-tauri-drag-region />
             <button
               className={`tb${filterOn ? " on" : ""}`}
@@ -3436,6 +3442,12 @@ export function App() {
             }}
           >
             {panes < 2 && <span className="traffic-space" />}
+            {/* 에디터만 보일 때: 사이드바·시트 목록 다시 보기 */}
+            {panes < 2 && !hideUI && (
+              <button className="tbtn" title="사이드바·시트 목록 보기 (⌘1)" onClick={() => setPanes(3)}>
+                <Ico name="sidebar" />
+              </button>
+            )}
             {tb("nav") && (
               <span className="tgroup">
                 <button
