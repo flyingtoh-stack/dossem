@@ -732,6 +732,49 @@ impl AppState {
         geulbang_store::write_atomic(Path::new(dest), &bytes).map_err(e)
     }
 
+    /// 공유용 임시 파일로 내보내기 (캐시 폴더/share/제목.확장자) → 경로
+    #[allow(clippy::too_many_arguments)]
+    pub fn export_temp(
+        &self,
+        cache: &Path,
+        paths: &[String],
+        format: &str,
+        title: &str,
+        style: &str,
+        author: &str,
+        cover: Option<&str>,
+    ) -> R<String> {
+        let dir = cache.join("share");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(e)?;
+        let name: String = title
+            .chars()
+            .map(|c| {
+                if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                    '-'
+                } else {
+                    c
+                }
+            })
+            .collect::<String>()
+            .trim()
+            .to_string();
+        let name = if name.is_empty() {
+            "글".to_string()
+        } else {
+            name
+        };
+        let dest = dir.join(format!("{name}.{format}"));
+        match format {
+            "md" | "txt" | "html" => {
+                let out = self.export(paths, format, title, style)?;
+                geulbang_store::write_atomic(&dest, out.as_bytes()).map_err(e)?;
+            }
+            _ => self.export_file(paths, format, title, &s(&dest), style, author, cover)?,
+        }
+        Ok(s(&dest))
+    }
+
     pub fn import_file(&self, file: &Path) -> R<SheetRow> {
         let text = crate::convert::file_to_markdown(file)?;
         let inbox = s(&self.lib.inbox());

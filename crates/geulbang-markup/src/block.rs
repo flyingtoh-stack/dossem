@@ -182,7 +182,8 @@ fn classify(line: &str, in_code: &mut bool) -> (BlockKind, usize) {
         return (BlockKind::TableRow, 0);
     }
     if let Some(n) = heading_level(line) {
-        let skip = n as usize + if line.len() > n as usize { 1 } else { 0 };
+        // `## 제목`의 빈칸은 기호에 붙여 건너뜀 (Ulysses처럼 `##제목`도 제목)
+        let skip = n as usize + usize::from(line.as_bytes().get(n as usize) == Some(&b' '));
         return (BlockKind::Heading { level: n }, skip);
     }
     if let Some(skip) = prefix(line, "%%") {
@@ -203,9 +204,10 @@ fn classify(line: &str, in_code: &mut bool) -> (BlockKind, usize) {
     (BlockKind::Paragraph, 0)
 }
 
+/// 제목 단계 — Ulysses처럼 `#` 뒤에 빈칸이 없어도 제목(`##머리말`). 단 `#` 7개 이상은 아님
 fn heading_level(line: &str) -> Option<u8> {
     let n = line.bytes().take_while(|&b| b == b'#').count();
-    if (1..=6).contains(&n) && (line.len() == n || line.as_bytes()[n] == b' ') {
+    if (1..=6).contains(&n) {
         Some(n as u8)
     } else {
         None
@@ -299,8 +301,10 @@ mod tests {
                 BlockKind::Paragraph,
             ]
         );
-        // ‘#’ 뒤에 빈칸이 없으면 제목이 아님 (#해시태그)
-        assert_eq!(kinds("#태그"), vec![BlockKind::Paragraph]);
+        // Ulysses처럼 ‘#’ 뒤에 빈칸이 없어도 제목
+        assert_eq!(kinds("##머리말"), vec![BlockKind::Heading { level: 2 }]);
+        let b = &parse_blocks("##머리말")[0];
+        assert_eq!(&"##머리말"[b.content_start..b.end], "머리말");
     }
 
     #[test]

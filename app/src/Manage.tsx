@@ -336,7 +336,7 @@ export function BackupDialog({ onClose, onTaken, say }: { onClose(): void; onTak
 }
 
 // ---------- 글꼴 창 (도구 막대 ‘가’) ----------
-export function FontPop({ x, font, size, lineHeight, lineWidth, fonts, fontCss, onChange, onClose }: { x: number; font: string; size: number; lineHeight: number; lineWidth: number; fonts: { label: string; family: string }[] | null; fontCss(f: string): string; onChange(p: { font?: string; fontSize?: number; lineHeight?: number; lineWidth?: number }): void; onClose(): void }) {
+export function FontPop({ x, font, size, lineHeight, lineWidth, headingSize, headingFont, fonts, fontCss, onChange, onClose }: { x: number; font: string; size: number; lineHeight: number; lineWidth: number; headingSize: string; headingFont: string; fonts: { label: string; family: string }[] | null; fontCss(f: string): string; onChange(p: { font?: string; fontSize?: number; lineHeight?: number; lineWidth?: number; headingSize?: string; headingFont?: string }): void; onClose(): void }) {
   const [q, setQ] = useState('');
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -398,7 +398,76 @@ export function FontPop({ x, font, size, lineHeight, lineWidth, fonts, fontCss, 
           {step('줄 높이', lineHeight.toFixed(2), () => onChange({ lineHeight: Math.max(1.2, +(lineHeight - 0.05).toFixed(2)) }), () => onChange({ lineHeight: Math.min(2.6, +(lineHeight + 0.05).toFixed(2)) }))}
           {step('행 폭', `${lineWidth}em`, () => onChange({ lineWidth: Math.max(24, lineWidth - 2) }), () => onChange({ lineWidth: Math.min(60, lineWidth + 2) }))}
         </div>
-        <p className="hint small">에디터 글꼴입니다. 내보내기 글꼴은 내보내기 › 스타일에서 정합니다.</p>
+        <div className="fp-heading">
+          <span>제목 크기</span>
+          <div className="fp-sizes">
+            {['S', 'M', 'L', 'XL', '2XL', '3XL', '4XL'].map((k) => (
+              <button key={k} className={headingSize === k ? 'on' : ''} onClick={() => onChange({ headingSize: k })} title={`# 제목 크기 ${k}`}>
+                {k}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="fp-heading">
+          <span>제목 글꼴</span>
+          <select value={headingFont} onChange={(e) => onChange({ headingFont: e.target.value })} style={{ fontFamily: headingFont ? fontCss(headingFont) : undefined }}>
+            <option value="">본문과 같게</option>
+            {base.map(([k, label]) => (
+              <option key={k} value={k}>
+                {label}
+              </option>
+            ))}
+            {(fonts ?? []).slice(0, 300).map((f) => (
+              <option key={f.family} value={`sys:${f.family}`}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <p className="hint small">에디터 글꼴입니다. # 제목은 단계(# ## ###)마다 크기가 다릅니다. 내보내기 글꼴은 내보내기 › 스타일에서 정합니다.</p>
+      </div>
+    </div>
+  );
+}
+
+// ---------- ¶ 문단 메뉴 (Ulysses처럼 간단히: 제목 1~6 · 목록 · 인용, 아래 ‘추가 기능 ▸’) ----------
+export function ParaMenu({ x, y, current, extras, onPick, onClose }: { x: number; y: number; current: string; extras: { key: string; title: string }[]; onPick(key: string): void; onClose(): void }) {
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
+  const left = Math.max(8, Math.min(x - 20, window.innerWidth - 470));
+  const item = (key: string, label: string) => (
+    <button key={key} className={current === key ? 'on' : ''} onMouseEnter={() => setMore(false)} onClick={() => onPick(key)}>
+      <span className="pm-mark">{current === key ? '—' : ''}</span>
+      {label}
+    </button>
+  );
+  return (
+    <div className="ctx-back" onMouseDown={onClose}>
+      <div className="para-menu" style={{ left, top: y }} onMouseDown={(e) => (e.preventDefault(), e.stopPropagation())} role="menu" aria-label="문단 서식">
+        {[1, 2, 3, 4, 5, 6].map((n) => item(`h${n}`, `제목 ${n}`))}
+        <div className="ctx-sep" />
+        {item('ul', '순서없는 목록')}
+        {item('ol', '순서있는 목록')}
+        {item('quote', '블록 인용')}
+        <div className="ctx-sep" />
+        <button className={`pm-more${more ? ' on' : ''}`} onMouseEnter={() => setMore(true)} onClick={() => setMore((m) => !m)}>
+          <span className="pm-mark" />
+          추가 기능
+          <span className="grow" />▸
+        </button>
+        {more && (
+          <div className="para-sub" role="menu" aria-label="추가 기능">
+            {extras.map((it) => (
+              <button key={it.key} onClick={() => onPick(it.key)}>
+                {it.title}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

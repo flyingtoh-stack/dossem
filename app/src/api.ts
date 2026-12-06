@@ -294,6 +294,15 @@ export interface Api {
   newFile(dir: string, text?: string): Promise<SheetRow>;
   trashFile(path: string): Promise<string>;
   openFile(path: string): Promise<string>;
+  /** 공유용 임시 파일로 내보내기 → 경로 */
+  exportTemp(paths: string[], format: string, title: string, style: string, author?: string, cover?: string): Promise<string>;
+  /** 맥 공유 대상 (AirDrop·메시지·메모…) */
+  shareTargets(path: string): Promise<{ id: number; title: string }[]>;
+  sharePerform(path: string, id: number): Promise<void>;
+  shareMail(path: string): Promise<void>;
+  /** 이 파일을 열 수 있는 앱들 */
+  openWithApps(path: string): Promise<{ name: string; path: string }[]>;
+  openWith(path: string, app: string): Promise<void>;
   /** ‘파일 열기’ 목록에서 빼기 (파일은 그대로) */
   closeFile(path: string): Promise<void>;
   /** ‘파일 열기’에 모인 파일들 */
@@ -555,6 +564,12 @@ const tauriApi: Api = {
   trashFile: (path) => invoke("trash_file", { path }),
   openFile: (path) => invoke("open_file", { path }),
   closeFile: (path) => invoke("close_file", { path }),
+  exportTemp: (paths, format, title, style, author, cover) => invoke("export_temp", { paths, format, title, style, author: author ?? null, cover: cover ?? null }),
+  shareTargets: (path) => invoke("share_targets", { path }),
+  sharePerform: (path, id) => invoke("share_perform", { path, id }),
+  shareMail: (path) => invoke("share_mail", { path }),
+  openWithApps: (path) => invoke("open_with_apps", { path }),
+  openWith: (path, app) => invoke("open_with", { path, app }),
   openedRows: () => invoke("opened_rows"),
   importToInbox: (path) => invoke("import_to_inbox", { path }),
   pickFolder: async () => {
@@ -1050,6 +1065,12 @@ function memoryApi(): Api {
     trashFile: async (p) => p,
     openFile: async (p) => p,
     closeFile: async () => {},
+    exportTemp: async () => "/tmp/글.md",
+    shareTargets: async () => [],
+    sharePerform: async () => {},
+    shareMail: async () => {},
+    openWithApps: async () => [],
+    openWith: async () => {},
     openedRows: async () => [],
     importToInbox: async () => row(add(tree.inbox, "")),
     pickFolder: async () => null,
