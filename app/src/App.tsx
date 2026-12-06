@@ -298,6 +298,8 @@ export function App() {
     e.stopPropagation();
     setMenu({ x: e.clientX, y: e.clientY, items });
   };
+  /** 다른 그룹으로 옮길 시트들 (그룹 고르기 창) */
+  const [movePick, setMovePick] = useState<string[] | null>(null);
   /** 목록 빈 곳 오른쪽 클릭 메뉴 (새 시트·정렬) */
   const [listCtx, setListCtx] = useState<{ x: number; y: number } | null>(null);
   const [toast, setToast] = useState("");
@@ -1832,7 +1834,63 @@ export function App() {
         return void deleteSheets(
           picked.length ? picked : current ? [current.path] : [],
         );
+      case "duplicate":
+        return current && !isTextFile(current.path) ? void duplicateSheet(current.path) : undefined;
+      case "split":
+        return current ? void splitHere() : undefined;
+      case "favorite":
+      case "material":
+        if (!current || isTextFile(current.path)) return;
+        return void (async () => {
+          const row = rows.find((r) => r.path === current.path);
+          const u = await api.setFlags(current.path, { [id]: !row?.[id] });
+          setRows((rs) => rs.map((x) => (x.path === u.path ? u : x)));
+          say(id === "favorite" ? (u.favorite ? "즐겨찾기에 넣었습니다" : "즐겨찾기에서 뺐습니다") : u.material ? "추가자료로 바꿨습니다" : "추가자료를 풀었습니다");
+        })();
+      case "copyLink":
+        return void copyLink();
+      case "sortRev":
+        return toggleSortRev();
+      case "nextSheet":
+        return stepSheet(1);
+      case "prevSheet":
+        return stepSheet(-1);
+      case "goInbox":
+        return tree ? (setProject(null), pick({ kind: "group", path: tree.inbox, name: "문서함" })) : undefined;
+      case "goOpened":
+        return (setProject(null), pick({ kind: "opened", path: OPENED, name: "파일 열기" }));
+      case "goAll":
+        return (setProject(null), pick({ kind: "filter", path: "builtin:all", name: "모두" }));
+      case "goTrash":
+        return tree ? (setProject(null), pick({ kind: "trash", path: tree.trash, name: "휴지통" })) : undefined;
+      default:
+        if (id.startsWith("mk:")) return applyMarkup(id.slice(3));
+        if (id.startsWith("sort:")) return setSortMode(id.slice(5) as "manual");
     }
+  };
+  /** 마크업 넣기 (⌘9 목록·서식 메뉴·오른쪽 클릭 공용) */
+  const applyMarkup = (key: string) => {
+    const m = MARKUPS.find((x) => x.key === key);
+    if (!m || !editor.current) return;
+    if (m.key.startsWith("tbl:")) {
+      if (!editor.current.tableOp(m.key.slice(4) as "rowBelow"))
+        say("표 안에 커서를 두고 쓰세요");
+      return;
+    }
+    if (["h1", "h2", "h3", "quote", "ul", "ol", "cblock"].includes(m.key))
+      return editor.current.lineFormat(m.before);
+    if (m.key === "strong") return editor.current.wrap(mk.bold);
+    if (m.key === "em") return editor.current.wrap(mk.italic);
+    if (m.key === "mark") return editor.current.wrap(mk.mark);
+    if (m.key === "del") return editor.current.wrap(mk.del);
+    if (m.line) editor.current.insert(m.before);
+    else editor.current.wrap(m.before, m.after ?? m.before);
+  };
+  /** 옆 시트로 (이동 메뉴) */
+  const stepSheet = (d: 1 | -1) => {
+    const i = visibleRows.findIndex((r) => r.path === current?.path);
+    const r = visibleRows[i < 0 ? 0 : i + d];
+    if (r) void open(r.path);
   };
   // 맥 메뉴 막대에서 고른 것
   const actRef = useRef(act);
@@ -3958,8 +4016,7 @@ export function App() {
                 say("표 안에 커서를 두고 쓰세요");
               return;
             }
-            if (m.line) editor.current?.insert(m.before);
-            else editor.current?.wrap(m.before, m.after ?? m.before);
+            applyMarkup(m.key);
           }}
           onClose={() => setPalette(null)}
         />
@@ -4592,8 +4649,8 @@ export function App() {
           <div
             className="ctx-menu menu-list"
             style={{
-              left: Math.min(ctx.x, window.innerWidth - 230),
-              top: Math.min(ctx.y, window.innerHeight - 260),
+              left: Math.min(ctx.x, window.innerWidth - 250),
+              top: Math.max(8, Math.min(ctx.y, window.innerHeight - 540)),
             }}
             onMouseDown={(e) => e.stopPropagation()}
           >
@@ -4638,9 +4695,71 @@ export function App() {
                       커서 자리에서 나누기
                     </button>
                   )}
-                  {isCur && (
-                    <button onClick={go(copyLink)}>이 글 링크 복사</button>
+                  <div className="ctx-sep" />
+                  {!file && (
+                    <button
+                      onClick={go(() =>
+                        setMovePick(picked.includes(r.path) ? picked : [r.path]),
+                      )}
+                    >
+                      다른 그룹으로 옮기기…
+                    </button>
                   )}
+                  <button
+                    onClick={go(async () => {
+                      await open(r.path);
+                      setExportOpen(true);
+                    })}
+                  >
+                    내보내기…
+                  </button>
+                  {!file && (
+                    <button
+                      onClick={go(async () => {
+                        await open(r.path);
+                        setDash(true);
+                        setDashTab("overview");
+                      })}
+                    >
+                      키워드·목표…
+                    </button>
+                  )}
+                  <button
+                    onClick={go(async () => {
+                      await navigator.clipboard.writeText(
+                        await api.exportSheets([r.path], "md", "", styleId),
+                      );
+                      say("마크다운으로 복사했습니다");
+                    })}
+                  >
+                    마크다운으로 복사
+                  </button>
+                  <button
+                    onClick={go(async () => {
+                      const html = await api.exportSheets([r.path], "fragment", "", styleId);
+                      const text = await api.exportSheets([r.path], "txt", "", styleId);
+                      await navigator.clipboard.write([
+                        new ClipboardItem({
+                          "text/html": new Blob([html], { type: "text/html" }),
+                          "text/plain": new Blob([text], { type: "text/plain" }),
+                        }),
+                      ]);
+                      say("서식 있는 글로 복사했습니다 (워드·한글·메일에 붙여 넣기)");
+                    })}
+                  >
+                    서식 있는 글로 복사
+                  </button>
+                  <button
+                    onClick={go(async () => {
+                      const url = file
+                        ? encodeURI(r.path.split(/[/\\]/).pop() ?? "").replace(/\(/g, "%28").replace(/\)/g, "%29")
+                        : `${SHEET_LINK}${r.id}`;
+                      await navigator.clipboard.writeText(`[${r.title || "글"}](${url})`);
+                      say("링크를 복사했습니다 — 다른 글에 붙여 넣고 ⌘+클릭하면 이 글이 열립니다");
+                    })}
+                  >
+                    이 글 링크 복사
+                  </button>
                   {file && (
                     <button
                       onClick={go(() =>
@@ -4757,6 +4876,32 @@ export function App() {
             )}
           </div>
         </div>
+      )}
+      {movePick && tree && (
+        <Palette
+          placeholder={`옮길 그룹 (${movePick.length}개 시트)`}
+          load={async (q) => {
+            const out: { key: string; title: string; sub?: string }[] = [{ key: tree.inbox, title: "문서함" }];
+            const walk = (ns: TreeNode[], path: string) =>
+              ns.forEach((n) => {
+                out.push({ key: n.path, title: n.name, sub: path || undefined });
+                walk(n.children, path ? `${path} › ${n.name}` : n.name);
+              });
+            walk(tree.groups, "");
+            for (const p of tree.projects.filter((x) => !x.archived)) {
+              out.push({ key: p.main, title: p.name, sub: "프로젝트" });
+              walk(p.groups, p.name);
+            }
+            const t = q.trim();
+            return t ? out.filter((x) => `${x.title} ${x.sub ?? ""}`.includes(t)) : out;
+          }}
+          onPick={(it) => {
+            const paths = movePick;
+            setMovePick(null);
+            void dropSheets(paths, { into: { group: it.key } } as DropResult);
+          }}
+          onClose={() => setMovePick(null)}
+        />
       )}
       {listCtx && (
         <div

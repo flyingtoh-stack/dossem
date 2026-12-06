@@ -36,6 +36,8 @@ export interface EditorHandle {
   selection(): { from: number; to: number; text: string };
   /** 커서가 있는 문단(줄) */
   paragraph(): { from: number; to: number; text: string };
+  /** 문단 마크업(제목·인용·목록…)을 고른 줄들의 맨 앞에 — 같은 것이면 풀기 (Ulysses 방식) */
+  lineFormat(prefix: string): void;
   /** 커서 앞 글 (최대 n자) */
   before(n: number): string;
   replaceRange(from: number, to: number, text: string): void;
@@ -409,6 +411,27 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
       if (!v) return { from: 0, to: 0, text: '' };
       const r = v.state.selection.main;
       return { from: r.from, to: r.to, text: v.state.sliceDoc(r.from, r.to) };
+    },
+    lineFormat(prefix) {
+      const v = view.current;
+      if (!v) return;
+      const st = v.state;
+      const sel = st.selection.main;
+      const a = st.doc.lineAt(sel.from).number;
+      const z = st.doc.lineAt(sel.to).number;
+      const head = /^(#{1,6} |> |[-*+] |\d+\. |%% )/;
+      const first = st.doc.line(a).text.match(head)?.[0] ?? '';
+      const same = first === prefix || (/^\d+\. $/.test(prefix) && /^\d+\. $/.test(first));
+      const changes = [];
+      let n = 1;
+      for (let i = a; i <= z; i++) {
+        const ln = st.doc.line(i);
+        const cur = ln.text.match(head)?.[0] ?? '';
+        const next = same ? '' : /^\d+\. $/.test(prefix) ? `${n++}. ` : prefix;
+        changes.push({ from: ln.from, to: ln.from + cur.length, insert: next });
+      }
+      v.dispatch({ changes, scrollIntoView: true });
+      v.focus();
     },
     paragraph() {
       const v = view.current;

@@ -271,7 +271,7 @@ impl AppState {
             trash_count: self
                 .lib
                 .sheets_under(&root.join("trash"))
-                .map(|v| v.into_iter().count())
+                .map(|v| v.len())
                 .unwrap_or(0),
             notes: s(&notes),
             trash: s(&root.join("trash")),
