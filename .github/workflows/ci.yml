@@ -36,7 +36,7 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - working-directory: app
-        run: npm ci && npm run wasm && npm run build
+        run: npm ci && npm run wasm && npm run build && npm test
 
   # Mac 앱 — PR에서는 .dmg를 ‘Artifacts’로, main에 합치면 새 버전을 Releases에 올림(앱의 ‘업데이트’가 여기서 받음)
   mac-app:

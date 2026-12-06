@@ -33,11 +33,13 @@ interface Props {
   groupPaths: string[];
   groupName: string;
   tags: string[];
+  /** 처음 고를 계정 (내보내기 창의 발행 탭에서) */
+  account?: string;
   onClose(): void;
   say(m: string): void;
 }
 
-export function PublishPanel({ sheetPaths, groupPaths, groupName, tags: initTags, onClose, say }: Props) {
+export function PublishPanel({ sheetPaths, groupPaths, groupName, tags: initTags, account, onClose, say }: Props) {
   const [accounts, setAccounts] = useState<PublishAccount[]>([]);
   const [sel, setSel] = useState('');
   const [adding, setAdding] = useState(false);
@@ -67,7 +69,8 @@ export function PublishPanel({ sheetPaths, groupPaths, groupName, tags: initTags
     if (!a.length) setAdding(true);
   };
   useEffect(() => {
-    void reload();
+    void reload(account);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const kind = KINDS.find((k) => k.id === form.kind)!;
@@ -282,6 +285,98 @@ export function PublishPanel({ sheetPaths, groupPaths, groupName, tags: initTags
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/** 설정 › 계정 (Ulysses ‘계정’ 탭): 발행 계정 보기·추가·연결 확인·지우기 */
+export function AccountSettings() {
+  const [accounts, setAccounts] = useState<PublishAccount[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useState({ kind: 'wordPress' as PublishKind, name: '', url: '', user: '', secret: '' });
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState('');
+  const reload = async () => setAccounts(await api.publishAccounts());
+  useEffect(() => {
+    void reload();
+  }, []);
+  const kind = KINDS.find((k) => k.id === form.kind)!;
+  const save = async () => {
+    setBusy('save');
+    try {
+      await api.saveAccount({ id: '', kind: form.kind, name: form.name, url: form.url, user: form.user }, form.secret);
+      setForm({ ...form, name: '', url: '', user: '', secret: '' });
+      setAdding(false);
+      await reload();
+      setMsg('계정을 저장했습니다 (비밀번호는 맥 키체인에)');
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setBusy('');
+    }
+  };
+  return (
+    <div className="acc-set">
+      {accounts.map((a) => (
+        <div key={a.id} className="acc-row">
+          <b>{a.name}</b>
+          <span className="hint small">
+            {KINDS.find((k) => k.id === a.kind)?.name} · {a.url}
+          </span>
+          <span className="grow" />
+          <button
+            disabled={!!busy}
+            onClick={async () => {
+              setBusy(a.id);
+              try {
+                setMsg(await api.verifyAccount(a.id));
+              } catch (e) {
+                setMsg(String(e));
+              } finally {
+                setBusy('');
+              }
+            }}
+          >
+            {busy === a.id ? '확인 중…' : '연결 확인'}
+          </button>
+          <button
+            className="danger-btn"
+            onClick={async () => {
+              if (!(await confirmAsk(`‘${a.name}’ 계정을 지울까요? (키체인의 비밀번호도 지웁니다)`))) return;
+              await api.deleteAccount(a.id);
+              await reload();
+            }}
+          >
+            지우기
+          </button>
+        </div>
+      ))}
+      {!accounts.length && !adding && <p className="hint small">발행 계정이 없습니다. WordPress·Ghost·Micro.blog 계정을 넣으면 내보내기 창과 발행에서 씁니다.</p>}
+      {adding ? (
+        <div className="acc-form">
+          <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as PublishKind })}>
+            {KINDS.map((k) => (
+              <option key={k.id} value={k.id}>
+                {k.name}
+              </option>
+            ))}
+          </select>
+          <input placeholder="이름 (예: 내 블로그)" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <input placeholder={kind.url} value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />
+          {form.kind === 'wordPress' && <input placeholder="사용자 이름" value={form.user} onChange={(e) => setForm({ ...form, user: e.target.value })} />}
+          <input type="password" placeholder={kind.secret} value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} />
+          <p className="hint small">{kind.help}</p>
+          <div className="row-btns">
+            <button onClick={() => setAdding(false)}>취소</button>
+            <button className="primary" disabled={busy === 'save' || !form.secret.trim()} onClick={() => void save()}>
+              저장
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button onClick={() => setAdding(true)}>＋ 계정 추가</button>
+      )}
+      {msg && <p className="hint small">{msg}</p>}
     </div>
   );
 }

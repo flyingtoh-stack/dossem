@@ -54,7 +54,7 @@ import {
   type Stats,
 } from "./markup";
 import { DialogHost, ask, confirmAsk } from "./Dialog";
-import { PublishPanel } from "./Publish";
+import { PublishPanel, AccountSettings } from "./Publish";
 import { StyleEditor } from "./StyleEditor";
 import { Ico, colorOf } from "./Icons";
 import { GroupDialog, type GroupDraft } from "./GroupDialog";
@@ -79,8 +79,23 @@ type Place =
       fav?: boolean;
     }
   | { kind: "trash"; path: string; name: string }
+  /** Ulysses ‘파일 열기’: 따로 연 .md 파일들 */
+  | { kind: "opened"; path: string; name: string }
   | { kind: "external"; path: string; name: string; deep?: boolean }
   | { kind: "filter"; path: string; name: string };
+
+/** 초 → ‘3분 20초’ */
+function fmtSecs(t: number): string {
+  const m = Math.floor(t / 60);
+  const sec = t % 60;
+  return m ? `${m}분${sec ? ` ${sec}초` : ""}` : `${sec}초`;
+}
+
+/** 공용 오른쪽 클릭 메뉴 한 줄 (label 없으면 구분선) */
+type MenuItem = { label?: string; run?: () => unknown; danger?: boolean; off?: boolean; key?: string };
+
+/** ‘파일 열기’ 자리 표시 */
+const OPENED = "opened:";
 
 /** 새 창에서 연 시트 (없으면 주 창) */
 const SOLO = new URLSearchParams(location.search).get("sheet");
@@ -116,6 +131,8 @@ interface Prefs extends EditorPrefs {
   imgGray?: boolean;
   /** 반투명 사이드바 (맥) */
   vibrant?: boolean;
+  /** 타자기 모드 끔 (켜면 강조·고정 스크롤 설정대로) */
+  typewriterOff?: boolean;
 }
 const DEFAULT_PREFS: Prefs = {
   highlight: "off",
@@ -219,7 +236,7 @@ export function App() {
   const [helpOpen, setHelpOpen] = useState<null | "all" | "keys">(null);
   const [bkOpen, setBkOpen] = useState(false);
   /** 설정 창 탭 */
-  const [sTab, setSTab] = useState<"general" | "editor" | "look" | "markup" | "ai" | "backup">("editor");
+  const [sTab, setSTab] = useState<"general" | "library" | "editor" | "look" | "markup" | "ai" | "accounts" | "backup">("editor");
   /** 내보내기 창: 형식·범위 */
   const [exFormat, setExFormat] = useState<"pdf" | "docx" | "epub" | "rtf" | "html" | "md" | "textpack" | "txt">(() => {
     try {
@@ -257,6 +274,12 @@ export function App() {
   );
   const [settings, setSettings] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  /** 내보내기 창 위 발행 계정 탭 */
+  const [pubAccounts, setPubAccounts] = useState<{ id: string; name: string }[]>([]);
+  const [publishAccount, setPublishAccount] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (exportOpen) void api.publishAccounts().then(setPubAccounts).catch(() => setPubAccounts([]));
+  }, [exportOpen]);
   // 내보내기 창을 열 때: 열린 시트가 없으면 그룹 전체로
   useEffect(() => {
     if (exportOpen) setExScope(current ? "sheet" : "group");
@@ -267,6 +290,24 @@ export function App() {
   const mk: MarkSet = { ...DEFAULT_MARKS, ...prefs.marks };
   const [filter, setFilter] = useState("");
   const [filterOn, setFilterOn] = useState(false);
+  /** 목록 안 찾기 범위 (Ulysses: 전체 ▾) */
+  const [filterScope, setFilterScope] = useState<"all" | "title" | "text" | "keywords">("all");
+  /** 목록 안 키워드 거르기 (꼬리표 단추) */
+  const [filterKw, setFilterKw] = useState<string | null>(null);
+  const [kwPop, setKwPop] = useState(false);
+  /** 본문까지 찾은 결과 (경로) */
+  const [textHits, setTextHits] = useState<Set<string> | null>(null);
+  /** 공용 오른쪽 클릭 메뉴 (라이브러리 항목·에디터) */
+  const [menu, setMenu] = useState<null | { x: number; y: number; items: MenuItem[] }>(null);
+  const showMenu = (e: React.MouseEvent, items: MenuItem[]) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
+  /** 다른 그룹으로 옮길 시트들 (그룹 고르기 창) */
+  const [movePick, setMovePick] = useState<string[] | null>(null);
+  /** 목록 빈 곳 오른쪽 클릭 메뉴 (새 시트·정렬) */
+  const [listCtx, setListCtx] = useState<{ x: number; y: number } | null>(null);
   const [toast, setToast] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -312,6 +353,10 @@ export function App() {
     node: TreeNode;
   }>(null);
   const [selStats, setSelStats] = useState<Stats | null>(null);
+  /** 수정 모드 (고친 곳 표시) */
+  const [revision, setRevision] = useState(false);
+  /** 위쪽 카운터를 누르면 뜨는 통계 창 (Ulysses) */
+  const [statPop, setStatPop] = useState(false);
   const [ctx, setCtx] = useState<null | {
     x: number;
     y: number;
@@ -321,6 +366,7 @@ export function App() {
     | null
     | { mode: "new"; parent: string; draft: GroupDraft }
     | { mode: "edit"; path: string; draft: GroupDraft }
+    | { mode: "project"; path: string; draft: GroupDraft }
   >(null);
   const [notice, setNotice] = useState("");
   const [undo, setUndo] = useState<{ paths: string[]; label: string } | null>(
@@ -543,11 +589,24 @@ export function App() {
             ? await api.listFiles(p.path, !!p.deep)
             : p.kind === "filter"
               ? await api.runFilter(p.path)
-              : await api.listSheets(p.path, p.kind === "group" && !!p.deep);
+              : p.kind === "opened"
+                ? await api.openedRows()
+                : await api.listSheets(p.path, p.kind === "group" && !!p.deep);
       setRows(p.kind === "group" && p.fav ? list.filter((r) => r.favorite) : list);
     },
     [place],
   );
+
+  // 웹 기본 오른쪽 클릭 메뉴(뒤로·새로고침·요소 검사)는 띄우지 않는다 — 입력칸만 맥 기본 메뉴
+  useEffect(() => {
+    const f = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, select")) return;
+      e.preventDefault();
+    };
+    document.addEventListener("contextmenu", f);
+    return () => document.removeEventListener("contextmenu", f);
+  }, []);
 
   // 첫 화면: 문서함 + 버전 + 업데이트 확인(조용히)
   useEffect(() => {
@@ -694,13 +753,11 @@ export function App() {
   const openExternalFile = async (file: string) => {
     try {
       await api.openFile(file);
-      await reloadTree();
-      const dir = file.replace(/[/\\][^/\\]+$/, "");
-      setPlace({
-        kind: "external",
-        path: dir,
-        name: dir.split(/[/\\]/).pop() ?? dir,
-      });
+      // Ulysses처럼: 라이브러리 맨 위 ‘파일 열기’를 고르고 그 목록에 이 파일이 보이게 (프로젝트 안에 있었으면 밖으로)
+      setProject(null);
+      const p: Place = { kind: "opened", path: OPENED, name: "파일 열기" };
+      setPlace(p);
+      await reloadRows(p);
       await open(file);
     } catch (e) {
       say(String(e));
@@ -738,6 +795,19 @@ export function App() {
   }, []);
 
   const newSheet = async () => {
+    if (place?.kind === "opened" && tree) {
+      // 파일 열기에서 ⌘N → 문서함에 새 시트
+      const p: Place = { kind: "group", path: tree.inbox, name: "문서함" };
+      setPlace(p);
+      await editor.current?.flush();
+      const r = await api.newSheet(tree.inbox);
+      await reloadRows(p);
+      void reloadTree();
+      if (current) back.current.push(current.path);
+      setCurrent({ path: r.path, text: "" });
+      setDocInfo({ id: r.id, created: r.created, modified: r.modified });
+      return;
+    }
     if (!place || place.kind === "trash" || place.kind === "filter")
       return say(
         "그룹을 먼저 고르세요 (필터·휴지통에는 새 시트를 만들 수 없음)",
@@ -781,6 +851,8 @@ export function App() {
     try {
       if (d.mode === "new")
         await api.newGroup(d.parent, g.name, g.icon, g.color);
+      else if (d.mode === "project")
+        await api.setProjectLook(d.path, g.name, g.icon, g.color);
       else await api.updateGroup(d.path, g.name, g.icon, g.color);
       const t = await reloadTree();
       if (project)
@@ -810,6 +882,8 @@ export function App() {
 
   const openFiles = async () => {
     const fs = await api.pickFiles();
+    // 여러 개를 골라도 모두 ‘파일 열기’에 넣고 첫 파일을 연다
+    for (const f of fs.slice(1).reverse()) await api.openFile(f).catch(() => "");
     if (fs.length) await openExternalFile(fs[0]);
   };
 
@@ -869,6 +943,14 @@ export function App() {
   /** 휴지통으로 (여러 개 가능). 아래에 ‘되돌리기’ 알림 */
   const deleteSheets = async (paths: string[]) => {
     if (!paths.length || place?.kind === "trash") return;
+    // ‘파일 열기’에서는 파일을 지우지 않고 목록에서만 뺀다 (Ulysses ✕)
+    if (place?.kind === "opened") {
+      for (const p of paths) await api.closeFile(p);
+      if (current && paths.includes(current.path)) setCurrent(null);
+      setPicked([]);
+      await reloadRows();
+      return say(paths.length > 1 ? `${paths.length}개를 ‘파일 열기’에서 뺐습니다 (파일은 그대로)` : "‘파일 열기’에서 뺐습니다 (파일은 그대로)");
+    }
     await editor.current?.flush();
     const order = visibleRows.map((r) => r.path);
     const lastIdx = Math.max(...paths.map((p) => order.indexOf(p)));
@@ -1391,13 +1473,21 @@ export function App() {
   const sortRev = !!(place && sort[`rev:${place.path}`]);
   const visibleRows = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    const list = q
-      ? rows.filter((r) =>
-          `${r.title} ${r.preview} ${r.keywords.join(" ")}`
-            .toLowerCase()
-            .includes(q),
+    const hay = (r: SheetRow) =>
+      filterScope === "title"
+        ? r.title
+        : filterScope === "keywords"
+          ? r.keywords.join(" ")
+          : `${r.title} ${r.preview} ${r.keywords.join(" ")}`;
+    let list = q
+      ? rows.filter(
+          (r) =>
+            (filterScope !== "text" && hay(r).toLowerCase().includes(q)) ||
+            ((filterScope === "all" || filterScope === "text") &&
+              !!textHits?.has(r.path)),
         )
       : [...rows];
+    if (filterKw) list = list.filter((r) => r.keywords.includes(filterKw));
     if (sortMode === "modified")
       list.sort((a, b) => b.modified.localeCompare(a.modified));
     else if (sortMode === "created")
@@ -1406,7 +1496,23 @@ export function App() {
       list.sort((a, b) => a.title.localeCompare(b.title, "ko"));
     if (sortRev) list.reverse();
     return list;
-  }, [rows, filter, sortMode, sortRev]);
+  }, [rows, filter, sortMode, sortRev, filterScope, filterKw, textHits]);
+  // 본문까지 찾기: 라이브러리 찾기 결과에서 이 목록에 있는 것만
+  useEffect(() => {
+    const q = filter.trim();
+    if (!q || filterScope === "title" || filterScope === "keywords") return setTextHits(null);
+    let off = false;
+    const t = setTimeout(() => {
+      void api
+        .search(q)
+        .then((fs) => !off && setTextHits(new Set(fs.map((f) => f.path))))
+        .catch(() => !off && setTextHits(null));
+    }, 180);
+    return () => {
+      off = true;
+      clearTimeout(t);
+    };
+  }, [filter, filterScope]);
 
   /** 수동 정렬·찾기 없음·한 그룹일 때만 끌어서 순서 바꾸기 */
   const reorderable =
@@ -1414,7 +1520,8 @@ export function App() {
     !place.multi &&
     sortMode === "manual" &&
     !sortRev &&
-    !filter.trim();
+    !filter.trim() &&
+    !filterKw;
   const rowGroup = (path: string) =>
     place?.kind === "group" && !place.deep && !place.multi
       ? place.path
@@ -1465,6 +1572,18 @@ export function App() {
     setSort(next);
     localStorage.setItem("gb.sort.v1", JSON.stringify(next));
   };
+  const toggleSortRev = () => {
+    if (!place) return;
+    const next = { ...sort, [`rev:${place.path}`]: !sortRev } as typeof sort;
+    setSort(next);
+    localStorage.setItem("gb.sort.v1", JSON.stringify(next));
+  };
+  const SORTS: ["manual" | "modified" | "created" | "title", string][] = [
+    ["manual", "수동"],
+    ["created", "만든 날"],
+    ["modified", "고친 날"],
+    ["title", "제목"],
+  ];
 
   useEffect(() => {
     if (!current || isTextFile(current.path)) return setGoalView(null);
@@ -1516,6 +1635,10 @@ export function App() {
             ? "zoomOut"
             : k === "0"
               ? "zoomReset"
+              : k === "t" && e.ctrlKey && e.metaKey
+                ? "typewriter"
+              : k === "r" && e.shiftKey
+                ? "revision"
               : k === "1"
                 ? "panes3"
                 : k === "2"
@@ -1667,6 +1790,27 @@ export function App() {
         return setDash((d) => !d);
       case "hideUI":
         return setHideUI((h) => !h);
+      case "revision":
+        return setRevision((r) => {
+          say(r ? "수정 모드를 껐습니다 (표시된 고친 곳은 남아 있습니다)" : "수정 모드: 고친 곳이 초록(넣음)·빨강(지움)으로 남습니다");
+          return !r;
+        });
+      case "revAcceptAll":
+        return void say(`${editor.current?.revResolve(true, true) ?? 0}곳을 받았습니다`);
+      case "revRejectAll":
+        return void say(`${editor.current?.revResolve(false, true) ?? 0}곳을 버렸습니다`);
+      case "typewriter":
+        return setPrefs((p) => {
+          const on = !p.typewriterOff && (p.fixed !== "off" || p.highlight !== "off");
+          if (on) return { ...p, typewriterOff: true };
+          // 켤 때 둘 다 꺼져 있었으면 가운데 고정 + 문장 강조
+          return {
+            ...p,
+            typewriterOff: false,
+            fixed: p.fixed === "off" ? "middle" : p.fixed,
+            highlight: p.highlight === "off" ? "sentence" : p.highlight,
+          };
+        });
       case "newSheet":
         return void newSheet();
       case "newGroup":
@@ -1720,7 +1864,63 @@ export function App() {
         return void deleteSheets(
           picked.length ? picked : current ? [current.path] : [],
         );
+      case "duplicate":
+        return current && !isTextFile(current.path) ? void duplicateSheet(current.path) : undefined;
+      case "split":
+        return current ? void splitHere() : undefined;
+      case "favorite":
+      case "material":
+        if (!current || isTextFile(current.path)) return;
+        return void (async () => {
+          const row = rows.find((r) => r.path === current.path);
+          const u = await api.setFlags(current.path, { [id]: !row?.[id] });
+          setRows((rs) => rs.map((x) => (x.path === u.path ? u : x)));
+          say(id === "favorite" ? (u.favorite ? "즐겨찾기에 넣었습니다" : "즐겨찾기에서 뺐습니다") : u.material ? "추가자료로 바꿨습니다" : "추가자료를 풀었습니다");
+        })();
+      case "copyLink":
+        return void copyLink();
+      case "sortRev":
+        return toggleSortRev();
+      case "nextSheet":
+        return stepSheet(1);
+      case "prevSheet":
+        return stepSheet(-1);
+      case "goInbox":
+        return tree ? (setProject(null), pick({ kind: "group", path: tree.inbox, name: "문서함" })) : undefined;
+      case "goOpened":
+        return (setProject(null), pick({ kind: "opened", path: OPENED, name: "파일 열기" }));
+      case "goAll":
+        return (setProject(null), pick({ kind: "filter", path: "builtin:all", name: "모두" }));
+      case "goTrash":
+        return tree ? (setProject(null), pick({ kind: "trash", path: tree.trash, name: "휴지통" })) : undefined;
+      default:
+        if (id.startsWith("mk:")) return applyMarkup(id.slice(3));
+        if (id.startsWith("sort:")) return setSortMode(id.slice(5) as "manual");
     }
+  };
+  /** 마크업 넣기 (⌘9 목록·서식 메뉴·오른쪽 클릭 공용) */
+  const applyMarkup = (key: string) => {
+    const m = MARKUPS.find((x) => x.key === key);
+    if (!m || !editor.current) return;
+    if (m.key.startsWith("tbl:")) {
+      if (!editor.current.tableOp(m.key.slice(4) as "rowBelow"))
+        say("표 안에 커서를 두고 쓰세요");
+      return;
+    }
+    if (["h1", "h2", "h3", "quote", "ul", "ol", "cblock"].includes(m.key))
+      return editor.current.lineFormat(m.before);
+    if (m.key === "strong") return editor.current.wrap(mk.bold);
+    if (m.key === "em") return editor.current.wrap(mk.italic);
+    if (m.key === "mark") return editor.current.wrap(mk.mark);
+    if (m.key === "del") return editor.current.wrap(mk.del);
+    if (m.line) editor.current.insert(m.before);
+    else editor.current.wrap(m.before, m.after ?? m.before);
+  };
+  /** 옆 시트로 (이동 메뉴) */
+  const stepSheet = (d: 1 | -1) => {
+    const i = visibleRows.findIndex((r) => r.path === current?.path);
+    const r = visibleRows[i < 0 ? 0 : i + d];
+    if (r) void open(r.path);
   };
   // 맥 메뉴 막대에서 고른 것
   const actRef = useRef(act);
@@ -1942,6 +2142,14 @@ export function App() {
   const showList = !hideUI && panes >= 2;
   const showDash = !hideUI && dash && !!current;
   const isFile = !!current && isTextFile(current.path);
+  /** 이 글의 고친 곳 수 (수정 모드 표시) */
+  const revCount = (docText.match(/\{\+\+[\s\S]*?\+\+\}|\{--[\s\S]*?--\}/g) ?? []).length;
+  /** 타자기 모드가 꺼져 있으면 강조·고정 스크롤 없이 */
+  const twOn = !prefs.typewriterOff && (prefs.fixed !== "off" || prefs.highlight !== "off");
+  const edPrefs = useMemo(
+    () => (prefs.typewriterOff ? { ...prefs, fixed: "off" as const, highlight: "off" as const } : prefs),
+    [prefs],
+  );
   const counterText = stats
     ? prefs.counter === "chars"
       ? `${stats.chars.toLocaleString()} 글자`
@@ -1953,6 +2161,8 @@ export function App() {
   const pick = (p: Place) => {
     setPlace(p);
     setFilter("");
+    setFilterKw(null);
+    setKwPop(false);
     setPicked([]);
   };
 
@@ -2029,6 +2239,13 @@ export function App() {
                 });
               }}
               onContextMenu={(e) => {
+                if (kind === "external")
+                  return showMenu(e, [
+                    { label: "새 폴더…", run: () => newSubfolder(n.path) },
+                    ...(depth === 0
+                      ? [{}, { label: "사이드바에서 빼기 (폴더는 그대로)", run: () => detachFolder(n.path) }]
+                      : []),
+                  ]);
                 if (kind !== "group") return;
                 e.preventDefault();
                 setGctx({ x: e.clientX, y: e.clientY, node: n });
@@ -2370,12 +2587,74 @@ export function App() {
             </>
           ) : (
             <div className="lib-sections">
+              <div className="lib-sec" style={{ order: -1 }}>
+                <button
+                  className={`row opened-row${place?.kind === "opened" ? " sel" : ""}`}
+                  title="따로 연 마크다운 파일들 (⇧⌘O로 열기)"
+                  onContextMenu={(e) =>
+                    showMenu(e, [
+                      { label: "마크다운 파일 열기…", key: "⇧⌘O", run: openFiles },
+                      {},
+                      {
+                        label: "목록 모두 비우기 (파일은 그대로)",
+                        run: async () => {
+                          for (const r of await api.openedRows()) await api.closeFile(r.path);
+                          if (current && isTextFile(current.path)) setCurrent(null);
+                          if (place?.kind === "opened") void reloadRows();
+                        },
+                      },
+                    ])
+                  }
+                  onClick={() =>
+                    pick({ kind: "opened", path: OPENED, name: "파일 열기" })
+                  }
+                >
+                  <Ico name="open" />
+                  <span className="nm">파일 열기</span>
+                </button>
+              </div>
               <div className="lib-sec" style={{ order: secOrder("memo") }}>
               <Section id="memo" title="메모">
+                <button
+                  className={`row${place?.kind === "filter" && place.path === "builtin:all" ? " sel" : ""}`}
+                  onContextMenu={(e) => showMenu(e, [{ label: "새 필터…", run: () => setFilterEdit({ id: "", name: "", matchAll: true, rules: [{ t: "text", query: "", negate: false }] }) }])}
+                  onClick={() =>
+                    pick({ kind: "filter", path: "builtin:all", name: "모두" })
+                  }
+                >
+                  <Ico name="sheets" />
+                  <span className="nm">모두</span>
+                </button>
                 <button
                   className={`row${place?.path === tree.inbox ? " sel" : ""}`}
                   data-drop="box"
                   data-path={tree.inbox}
+                  onContextMenu={(e) =>
+                    showMenu(e, [
+                      {
+                        label: "새 시트",
+                        key: "⌘N",
+                        run: async () => {
+                          const p: Place = { kind: "group", path: tree.inbox, name: "문서함" };
+                          setPlace(p);
+                          const r = await api.newSheet(tree.inbox);
+                          await reloadRows(p);
+                          void reloadTree();
+                          setCurrent({ path: r.path, text: "" });
+                        },
+                      },
+                      { label: "새 그룹…", run: () => newGroup() },
+                      {},
+                      {
+                        label: "문서함 내보내기…",
+                        run: () => {
+                          pick({ kind: "group", path: tree.inbox, name: "문서함" });
+                          setCurrent(null);
+                          setExportOpen(true);
+                        },
+                      },
+                    ])
+                  }
                   onClick={() =>
                     pick({ kind: "group", path: tree.inbox, name: "문서함" })
                   }
@@ -2417,6 +2696,22 @@ export function App() {
                       data-drop="box"
                       data-path={p.main}
                       data-container="1"
+                      onContextMenu={(e) =>
+                        showMenu(e, [
+                          { label: "열기", run: () => (setProject(p), pick({ kind: "group", path: p.main, name: p.name, deep: true })) },
+                          {
+                            label: "이름·아이콘·색…",
+                            run: () =>
+                              setGroupDlg({
+                                mode: "project",
+                                path: p.path,
+                                draft: { name: p.name, icon: p.icon ?? "book", color: p.color ?? null },
+                              }),
+                          },
+                          {},
+                          { label: "보관함으로", run: () => archiveProject(p.path, true) },
+                        ])
+                      }
                       onClick={() => (
                         setProject(p),
                         pick({
@@ -2427,7 +2722,9 @@ export function App() {
                         })
                       )}
                     >
-                      <Ico name="book" />
+                      <span className="gico" style={{ color: colorOf(p.color) }}>
+                        <Ico name={p.icon ?? "book"} />
+                      </span>
                       <span className="nm">{p.name}</span>
                     </button>
                   ))}
@@ -2504,14 +2801,6 @@ export function App() {
                 }
               >
                 <Tree nodes={ext} depth={0} kind="external" />
-                <button
-                  className="row add"
-                  onClick={() => void openFiles()}
-                  title="파일 열기 (⇧⌘O)"
-                >
-                  <Ico name="open" />
-                  <span className="nm">파일 열기…</span>
-                </button>
                 {!ext.length && (
                   <button className="row add" onClick={() => void addFolder()}>
                     <Ico name="folder" />
@@ -2542,7 +2831,6 @@ export function App() {
                 }
               >
                 {[
-                  { id: "builtin:all", name: "모든 시트" },
                   { id: RECENT_FILTER, name: "최근 7일" },
                   { id: FAVORITES_FILTER, name: "즐겨찾기" },
                   ...filters,
@@ -2550,6 +2838,18 @@ export function App() {
                   <button
                     key={f.id}
                     className={`row${place?.kind === "filter" && place.path === f.id ? " sel" : ""}`}
+                    onContextMenu={(e) =>
+                      showMenu(
+                        e,
+                        f.id.startsWith("builtin:")
+                          ? [{ label: "새 필터…", run: () => setFilterEdit({ id: "", name: "", matchAll: true, rules: [{ t: "text", query: "", negate: false }] }) }]
+                          : [
+                              { label: "필터 고치기…", run: () => setFilterEdit(filters.find((x) => x.id === f.id) ?? null) },
+                              {},
+                              { label: "필터 지우기", danger: true, run: () => deleteFilter(f.id) },
+                            ],
+                      )
+                    }
                     onClick={() =>
                       pick({ kind: "filter", path: f.id, name: f.name })
                     }
@@ -2566,6 +2866,26 @@ export function App() {
                     <span className="nm">{f.name}</span>
                   </button>
                 ))}
+                <button
+                  className={`row${place?.kind === "trash" ? " sel" : ""}`}
+                  title="휴지통 (시트를 끌어 놓으면 지움)"
+                  onContextMenu={(e) =>
+                    showMenu(e, [
+                      { label: "휴지통 비우기…", danger: true, off: !tree.trashCount, run: emptyTrash },
+                    ])
+                  }
+                  data-drop="box"
+                  data-path={tree.trash}
+                  onClick={() =>
+                    pick({ kind: "trash", path: tree.trash, name: "휴지통" })
+                  }
+                >
+                  <Ico name="trash" />
+                  <span className="nm">휴지통</span>
+                  {tree.trashCount > 0 && (
+                    <span className="count">{tree.trashCount}</span>
+                  )}
+                </button>
               </Section>
               </div>
               <div className="lib-sec" style={{ order: 99 }}><Todo name="iCloud 동기화" onTodo={todo}>
@@ -2578,17 +2898,6 @@ export function App() {
           )}
 
           <div className="lib-foot">
-            <button
-              title="휴지통 (시트를 끌어 놓으면 지움)"
-              data-drop="box"
-              data-path={tree.trash}
-              className={place?.kind === "trash" ? "on" : ""}
-              onClick={() =>
-                pick({ kind: "trash", path: tree.trash, name: "휴지통" })
-              }
-            >
-              <Ico name="trash" size={18} />
-            </button>
             <button title="설정 (⌘,)" onClick={() => setSettings(true)}>
               <Ico name="gear" size={18} />
             </button>
@@ -2629,8 +2938,17 @@ export function App() {
             <span className="grow" data-tauri-drag-region />
             <button
               className={`tb${filterOn ? " on" : ""}`}
-              title="그룹 안에서 찾기"
-              onClick={() => setFilterOn((f) => !f)}
+              title="이 목록에서 찾기·거르기"
+              onClick={() =>
+                setFilterOn((f) => {
+                  if (f) {
+                    setFilter("");
+                    setFilterKw(null);
+                    setKwPop(false);
+                  }
+                  return !f;
+                })
+              }
             >
               <Ico name="filter" />
             </button>
@@ -2670,8 +2988,62 @@ export function App() {
               </button>
             )}
           </div>
+          {filterOn && (
+            <div className="list-find">
+              <span className="find-box">
+                <select
+                  value={filterScope}
+                  title="어디에서 찾을지"
+                  onChange={(e) => setFilterScope(e.target.value as typeof filterScope)}
+                >
+                  <option value="all">전체</option>
+                  <option value="title">제목</option>
+                  <option value="text">본문</option>
+                  <option value="keywords">키워드</option>
+                </select>
+                <input
+                  autoFocus
+                  placeholder="검색"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && (setFilter(""), setFilterOn(false))}
+                />
+              </span>
+              <span className="kw-wrap">
+                <button
+                  className={`tb kw-btn${filterKw ? " on" : ""}`}
+                  title={filterKw ? `키워드 ‘${filterKw}’ (눌러서 바꾸기)` : "키워드로 거르기"}
+                  onClick={() => setKwPop((x) => !x)}
+                >
+                  <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                    <path d="M3 10.6V4.2c0-.7.5-1.2 1.2-1.2h6.4l6.1 6.1c.5.5.5 1.2 0 1.7l-5.9 5.9c-.5.5-1.2.5-1.7 0z" />
+                    <circle cx="6.6" cy="6.6" r="1.2" />
+                  </svg>
+                </button>
+                {kwPop && (
+                  <div className="menu-list pop kw-pop">
+                    {filterKw && (
+                      <button onClick={() => (setFilterKw(null), setKwPop(false))}>✕ 키워드 거르기 풀기</button>
+                    )}
+                    {[...new Set(rows.flatMap((r) => r.keywords))].sort((a, b) => a.localeCompare(b, "ko")).map((k) => (
+                      <button key={k} className={filterKw === k ? "on" : ""} onClick={() => (setFilterKw(k), setKwPop(false))}>
+                        {filterKw === k ? "✓ " : ""}
+                        {k}
+                      </button>
+                    ))}
+                    {!rows.some((r) => r.keywords.length) && <p className="hint pad">이 목록에는 키워드가 없습니다</p>}
+                  </div>
+                )}
+              </span>
+            </div>
+          )}
           <div className="list-head">
             <h2>{place?.name}</h2>
+            {filterKw && (
+              <button className="kw-chip" title="키워드 거르기 풀기" onClick={() => setFilterKw(null)}>
+                {filterKw} ✕
+              </button>
+            )}
             {gMeta?.goal && (
               <span className="group-goal" title={`그룹 목표 ${gMeta.goal.target.toLocaleString()}자`}>
                 <span className={`goal-ring${gMeta.goal.ratio >= 1 ? " done" : ""}`} style={{ ["--p" as string]: `${Math.min(1, gMeta.goal.ratio) * 360}deg` }} />
@@ -2709,42 +3081,7 @@ export function App() {
                 <Ico name="trash" size={17} />
               </button>
             )}
-            <button
-              className="tb sortdir"
-              title={sortRev ? "거꾸로 (눌러서 바로)" : "바로 (눌러서 거꾸로)"}
-              onClick={() => {
-                if (!place) return;
-                const next = {
-                  ...sort,
-                  [`rev:${place.path}`]: !sortRev,
-                } as typeof sort;
-                setSort(next);
-                localStorage.setItem("gb.sort.v1", JSON.stringify(next));
-              }}
-            >
-              {sortRev ? "↑" : "↓"}
-            </button>
-            <select
-              className="sort"
-              title="정렬"
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as typeof sortMode)}
-            >
-              <option value="manual">수동</option>
-              <option value="modified">고친 날</option>
-              <option value="created">만든 날</option>
-              <option value="title">제목</option>
-            </select>
           </div>
-          {filterOn && (
-            <input
-              className="filter"
-              autoFocus
-              placeholder={`${place?.name ?? ""} 안에서 찾기`}
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-          )}
           <div
             className="rows"
             ref={listRef}
@@ -2753,6 +3090,11 @@ export function App() {
             onMouseDown={() =>
               requestAnimationFrame(() => listRef.current?.focus())
             }
+            onContextMenu={(e) => {
+              if ((e.target as HTMLElement).closest(".sheet")) return;
+              e.preventDefault();
+              setListCtx({ x: e.clientX, y: e.clientY });
+            }}
           >
             {visibleRows.map((r, i) => (
               <button
@@ -2807,6 +3149,33 @@ export function App() {
                   setCtx({ x: e.clientX, y: e.clientY, row: r });
                 }}
               >
+                {place?.kind === "opened" ? (
+                  <>
+                    {/* Ulysses ‘파일 열기’: 파일 이름 한 줄 + 어디 있는 파일인지 */}
+                    <b className="fname" title={r.path}>
+                      {r.path.split(/[/\\]/).pop()}
+                    </b>
+                    <span className="fdir" title={r.path}>
+                      {r.path
+                        .replace(/[/\\][^/\\]+$/, "")
+                        .replace(/^\/Users\/[^/]+/, "~")}
+                    </span>
+                    <span
+                      className="fclose"
+                      title="‘파일 열기’에서 빼기 (파일은 그대로)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void api.closeFile(r.path).then(() => {
+                          if (current?.path === r.path) setCurrent(null);
+                          void reloadRows();
+                        });
+                      }}
+                    >
+                      ✕
+                    </span>
+                  </>
+                ) : (
+                  <>
                 <b>{r.title || "(빈 시트)"}</b>
                 {r.preview && <span className="pv">{r.preview}</span>}
                 <span className="meta">
@@ -2819,6 +3188,8 @@ export function App() {
                     <i key={k}>{k}</i>
                   ))}
                 </span>
+                  </>
+                )}
                 {place?.kind === "trash" && (
                   <span
                     className="restore"
@@ -2845,7 +3216,9 @@ export function App() {
               <p className="empty">
                 {place?.kind === "trash"
                   ? "휴지통이 비었습니다"
-                  : place?.kind === "external"
+                  : place?.kind === "opened"
+                    ? "연 파일이 없습니다 — ⇧⌘O 로 마크다운 파일 열기"
+                    : place?.kind === "external"
                     ? ".md 파일이 없습니다 — ⌘N 으로 새 글"
                     : "시트 없음 — ⌘N 으로 새 시트"}
               </p>
@@ -2920,6 +3293,30 @@ export function App() {
                 disabled={!current || glueDocs.length > 1}
               >
                 ✦
+              </button>
+            )}
+            {tb("revision") && (
+              <button
+                className={`tbtn rev-btn${revision ? " on" : ""}`}
+                title={`수정 모드 ${revision ? "끄기" : "켜기"} (⇧⌘R) — 고친 곳을 표시로 남김`}
+                onClick={() => act("revision")}
+              >
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 16.5h4.5L16 8a2.1 2.1 0 0 0-3-3l-8.5 8.5z" />
+                  <path d="M11.5 6.5l3 3" />
+                </svg>
+              </button>
+            )}
+            {tb("typewriter") && (
+              <button
+                className={`tbtn tw-btn${twOn ? " on" : ""}`}
+                title={`타자기 모드 ${twOn ? "끄기" : "켜기"} (⌃⌘T)`}
+                onClick={() => act("typewriter")}
+              >
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="2.5" y="8" width="15" height="8" rx="1.6" />
+                  <path d="M6 8V3.5h8V8M5.5 11h1M9 11h2M13.5 11h1M7 13.5h6" />
+                </svg>
               </button>
             )}
             {(tb("font") ||
@@ -3028,7 +3425,7 @@ export function App() {
                 <Editor
                   path={d.path}
                   text={d.text}
-                  prefs={prefs}
+                  prefs={edPrefs}
                   onSave={save}
                   onStats={() => {}}
                   onCursor={() => {}}
@@ -3047,30 +3444,117 @@ export function App() {
           <>
             {stats && !hideUI && (
               <button
-                className="counter-top"
-                title="눌러서 단위 바꾸기"
-                onClick={() =>
-                  setPrefs({
-                    ...prefs,
-                    counter:
-                      prefs.counter === "chars"
-                        ? "words"
-                        : prefs.counter === "words"
-                          ? "pages"
-                          : "chars",
-                  })
-                }
+                className={`counter-top${statPop ? " on" : ""}`}
+                title="통계 보기"
+                onClick={() => setStatPop((x) => !x)}
               >
                 {counterText}
               </button>
             )}
             {isFile && <div className="file-bar">📄 {current.path}</div>}
-            <div className="ed-row">
+            {(revision || revCount > 0) && !hideUI && (
+              <div className={`rev-bar${revision ? "" : " off"}`}>
+                <b>{revision ? "✎ 수정 모드" : "고친 곳 표시가 남아 있음"}</b>
+                <span>· 고친 곳 {revCount}</span>
+                <span className="grow" />
+                {revCount > 0 && (
+                  <>
+                    <button title="이전 고친 곳" onClick={() => editor.current?.revStep(-1)}>
+                      ◀
+                    </button>
+                    <button title="다음 고친 곳" onClick={() => editor.current?.revStep(1)}>
+                      ▶
+                    </button>
+                    <button className="ok" title="커서 자리의 고친 곳 받기" onClick={() => !editor.current?.revResolve(true, false) && say("커서를 고친 곳에 두세요 (◀ ▶로 이동)")}>
+                      받기
+                    </button>
+                    <button className="no" title="커서 자리의 고친 곳 버리기" onClick={() => !editor.current?.revResolve(false, false) && say("커서를 고친 곳에 두세요 (◀ ▶로 이동)")}>
+                      버리기
+                    </button>
+                    <button className="ok" onClick={() => act("revAcceptAll")}>
+                      모두 받기
+                    </button>
+                    <button className="no" onClick={() => act("revRejectAll")}>
+                      모두 버리기
+                    </button>
+                  </>
+                )}
+                <button onClick={() => act("revision")}>{revision ? "끄기" : "수정 모드 켜기"}</button>
+              </div>
+            )}
+            <div
+              className="ed-row"
+              onContextMenu={(e) => {
+                if (!(e.target as HTMLElement).closest(".cm-editor")) return;
+                const has = !!editor.current?.selection().text;
+                const w = (a: string, z?: string) => () => editor.current?.wrap(a, z);
+                showMenu(e, [
+                  {
+                    label: "잘라내기",
+                    key: "⌘X",
+                    off: !has,
+                    run: async () => {
+                      const sel = editor.current?.selection();
+                      if (!sel?.text) return;
+                      await navigator.clipboard.writeText(sel.text);
+                      editor.current?.replaceRange(sel.from, sel.to, "");
+                    },
+                  },
+                  {
+                    label: "복사하기",
+                    key: "⌘C",
+                    off: !has,
+                    run: async () => {
+                      const t = editor.current?.selection().text;
+                      if (t) await navigator.clipboard.writeText(t);
+                      editor.current?.focus();
+                    },
+                  },
+                  {
+                    label: "붙여넣기",
+                    key: "⌘V",
+                    run: async () => {
+                      try {
+                        const t = await navigator.clipboard.readText();
+                        if (t) editor.current?.insert(t);
+                      } catch {
+                        say("⌘V 로 붙여 넣으세요");
+                      }
+                    },
+                  },
+                  {},
+                  { label: "굵게", key: "⌘B", run: w(mk.bold) },
+                  { label: "기울임", key: "⌘I", run: w(mk.italic) },
+                  { label: "하이라이트", run: w(mk.mark) },
+                  { label: "지울 표시", run: w(mk.del) },
+                  { label: "인라인 코멘트", run: w("++") },
+                  { label: "링크", key: "⌘K", run: w("[", "](https://)") },
+                  { label: "각주", run: w("^[", "]") },
+                  { label: "마크업 목록…", key: "⌘9", run: () => act("markup") },
+                  {},
+                  ...(!isFile && has
+                    ? [
+                        {
+                          label: "고른 글을 노트로",
+                          run: () => {
+                            const t = editor.current?.selection().text.trim();
+                            if (t && current) void api.addNote(current.path, t).then((x) => (setExtras(x), say("노트로 붙였습니다 (대시보드 › 노트)")));
+                          },
+                        },
+                      ]
+                    : []),
+                  { label: "쓰기 도구 ✦…", run: () => setAiOpen(true) },
+                  {},
+                  { label: "모두 고르기", key: "⌘A", run: () => (editor.current?.focus(), document.execCommand("selectAll")) },
+                ]);
+              }}
+            >
               <Editor
                 key={current.path}
                 path={current.path}
                 text={current.text}
-                prefs={prefs}
+                prefs={edPrefs}
+                revision={revision}
                 onSave={save}
                 onStats={(s, l, t) => {
                   setStats(s);
@@ -3118,7 +3602,7 @@ export function App() {
                     key={`side:${side.path}`}
                     path={side.path}
                     text={side.text}
-                    prefs={prefs}
+                    prefs={edPrefs}
                     onSave={save}
                     onStats={() => {}}
                     onCursor={() => {}}
@@ -3422,7 +3906,7 @@ export function App() {
             {dashTab === "outline" && (
               <>
                 {extras && (
-                  <DashSection title="책갈피">
+                  <DashSection title="책갈피" hide={prefs.dashParts.bookmarks === false}>
                     <BookmarksBox
                       path={current.path}
                       x={extras}
@@ -3433,7 +3917,7 @@ export function App() {
                     />
                   </DashSection>
                 )}
-                <DashSection title="유입 링크">
+                <DashSection title="유입 링크" hide={prefs.dashParts.backlinks === false}>
                   <BacklinksBox
                     path={current.path}
                     onOpen={(p) => void open(p)}
@@ -3442,7 +3926,7 @@ export function App() {
                     이 글 링크 복사
                   </button>
                 </DashSection>
-                <DashSection title="표">
+                <DashSection title="표" hide={prefs.dashParts.tables === false}>
                   <ItemList
                     items={items.tables}
                     onGo={(a) => editor.current?.goto(a)}
@@ -3479,7 +3963,7 @@ export function App() {
               </DashSection>
             )}
             {dashTab === "media" && extras && (
-              <DashSection title="첨부파일">
+              <DashSection title="첨부파일" hide={prefs.dashParts.attachments === false}>
                 <AttachBox
                   path={current.path}
                   x={extras}
@@ -3505,7 +3989,7 @@ export function App() {
             {(dashTab === "notes" ||
               (dashTab === "overview" && !!extras?.notes.length)) &&
               extras && (
-                <DashSection title="노트">
+                <DashSection title="노트" hide={prefs.dashParts.notes === false}>
                   <NotesBox path={current.path} x={extras} setX={setExtras} />
                 </DashSection>
               )}
@@ -3549,12 +4033,21 @@ export function App() {
                   ["footnotes", "각주"],
                   ["media", "미디어"],
                   ["annotations", "주석"],
+                  ["backlinks", "유입 링크"],
+                  ["bookmarks", "책갈피"],
+                  ["tables", "표"],
+                  ["notes", "노트"],
+                  ["attachments", "첨부파일"],
                 ] as const
               ).map(([k, l]) => (
                 <label key={k}>
                   <input
                     type="checkbox"
-                    checked={!!prefs.dashParts[k]}
+                    checked={
+                      ["backlinks", "bookmarks", "tables", "notes", "attachments"].includes(k)
+                        ? prefs.dashParts[k] !== false
+                        : !!prefs.dashParts[k]
+                    }
                     onChange={(e) =>
                       setPrefs({
                         ...prefs,
@@ -3566,11 +4059,6 @@ export function App() {
                     }
                   />{" "}
                   {l}
-                </label>
-              ))}
-              {["유입 링크", "책갈피", "표", "노트", "첨부파일"].map((l) => (
-                <label key={l} className="todo-label" onClick={() => todo(l)}>
-                  <input type="checkbox" disabled /> {l} <small>준비 중</small>
                 </label>
               ))}
             </div>
@@ -3626,8 +4114,7 @@ export function App() {
                 say("표 안에 커서를 두고 쓰세요");
               return;
             }
-            if (m.line) editor.current?.insert(m.before);
-            else editor.current?.wrap(m.before, m.after ?? m.before);
+            applyMarkup(m.key);
           }}
           onClose={() => setPalette(null)}
         />
@@ -3647,10 +4134,12 @@ export function App() {
               {(
                 [
                   ["general", "일반"],
+                  ["library", "라이브러리"],
                   ["editor", "에디터"],
                   ["look", "모양"],
                   ["markup", "마크업"],
                   ["ai", "쓰기 도구"],
+                  ["accounts", "계정"],
                   ["backup", "백업·가져오기"],
                 ] as const
               ).map(([k, label]) => (
@@ -3686,22 +4175,6 @@ export function App() {
                 }
               />{" "}
               {prefs.lineWidth}em
-            </label>
-            <label>
-              테마
-              <select
-                value={prefs.theme}
-                onChange={(e) =>
-                  setPrefs({
-                    ...prefs,
-                    theme: e.target.value as Prefs["theme"],
-                  })
-                }
-              >
-                <option value="system">시스템 따라</option>
-                <option value="light">밝게</option>
-                <option value="dark">어둡게</option>
-              </select>
             </label>
             <label>
               글꼴
@@ -3751,20 +4224,6 @@ export function App() {
                 }
               />{" "}
               {prefs.lineHeight.toFixed(2)}
-            </label>
-            <label>
-              미리보기 줄 수{" "}
-              <input
-                type="range"
-                min={0}
-                max={5}
-                step={1}
-                value={prefs.previewLines}
-                onChange={(e) =>
-                  setPrefs({ ...prefs, previewLines: +e.target.value })
-                }
-              />{" "}
-              {prefs.previewLines}줄
             </label>
             <label>
               문단 간격{" "}
@@ -3820,6 +4279,29 @@ export function App() {
             )}
             {sTab === "look" && (
             <>
+            <h3>밝기</h3>
+            <label>
+              밝게·어둡게
+              <select
+                value={prefs.theme}
+                onChange={(e) =>
+                  setPrefs({
+                    ...prefs,
+                    theme: e.target.value as Prefs["theme"],
+                  })
+                }
+              >
+                <option value="system">시스템 따라</option>
+                <option value="light">밝게</option>
+                <option value="dark">어둡게</option>
+              </select>
+            </label>
+            <label>
+              <input type="checkbox" checked={!!prefs.vibrant} onChange={(e) => setPrefs({ ...prefs, vibrant: e.target.checked })} /> 반투명 사이드바 (뒤 바탕화면이 비침 · 맥)
+            </label>
+            <label>
+              <input type="checkbox" checked={!!prefs.editorLight} onChange={(e) => setPrefs({ ...prefs, editorLight: e.target.checked })} /> 어두운 테마에서도 에디터는 밝게
+            </label>
             <h3>테마</h3>
             <ThemeSettings
               name={prefs.themeName ?? "default"}
@@ -3833,20 +4315,6 @@ export function App() {
               hidden={prefs.hiddenTools ?? []}
               onChange={(hiddenTools) => setPrefs({ ...prefs, hiddenTools })}
             />
-            <h3>사이드바 순서</h3>
-            <div className="sec-order">
-              {secList.map((id, i) => (
-                <div key={id}>
-                  <span>{SECTIONS.find(([k]) => k === id)?.[1]}</span>
-                  <button disabled={i === 0} onClick={() => moveSection(id, -1)} title="위로">
-                    ↑
-                  </button>
-                  <button disabled={i === secList.length - 1} onClick={() => moveSection(id, 1)} title="아래로">
-                    ↓
-                  </button>
-                </div>
-              ))}
-            </div>
             </>
             )}
             {sTab === "editor" && (
@@ -3854,12 +4322,6 @@ export function App() {
             <h3>에디터 보기</h3>
             <label>
               <input type="checkbox" checked={!!prefs.paraNumbers} onChange={(e) => setPrefs({ ...prefs, paraNumbers: e.target.checked })} /> 문단 번호 (왼쪽 여백)
-            </label>
-            <label>
-              <input type="checkbox" checked={!!prefs.vibrant} onChange={(e) => setPrefs({ ...prefs, vibrant: e.target.checked })} /> 반투명 사이드바 (뒤 바탕화면이 비침 · 맥)
-            </label>
-            <label>
-              <input type="checkbox" checked={!!prefs.editorLight} onChange={(e) => setPrefs({ ...prefs, editorLight: e.target.checked })} /> 어두운 테마에서도 에디터는 밝게
             </label>
             <label>
               그림 미리보기 높이
@@ -3946,6 +4408,10 @@ export function App() {
             <>
             <h3>집중</h3>
             <label>
+              <input type="checkbox" checked={twOn} onChange={() => act("typewriter")} />{" "}
+              타자기 모드 (⌃⌘T · 보기 메뉴 · 도구 막대) — 아래 강조·고정 스크롤을 함께 켜고 끔
+            </label>
+            <label>
               <input
                 type="checkbox"
                 checked={prefs.autoHideToolbar}
@@ -3963,6 +4429,8 @@ export function App() {
                   setPrefs({
                     ...prefs,
                     highlight: e.target.value as Prefs["highlight"],
+                    // 고르면 타자기 모드도 켜짐 (끈 채로 고르면 아무 일도 없어 보이므로)
+                    typewriterOff: false,
                   })
                 }
               >
@@ -3980,6 +4448,8 @@ export function App() {
                   setPrefs({
                     ...prefs,
                     fixed: e.target.value as Prefs["fixed"],
+                    // 고르면 타자기 모드도 켜짐 (끈 채로 고르면 아무 일도 없어 보이므로)
+                    typewriterOff: false,
                   })
                 }
               >
@@ -4000,6 +4470,46 @@ export function App() {
               />{" "}
               현재 줄 표시
             </label>
+            </>
+            )}
+            {sTab === "library" && (
+            <>
+            <h3>시트 목록</h3>
+            <label>
+              미리보기 줄 수{" "}
+              <input
+                type="range"
+                min={0}
+                max={5}
+                step={1}
+                value={prefs.previewLines}
+                onChange={(e) =>
+                  setPrefs({ ...prefs, previewLines: +e.target.value })
+                }
+              />{" "}
+              {prefs.previewLines}줄
+            </label>
+            <p className="hint small">정렬은 시트 목록 빈 곳을 오른쪽 클릭하거나 보기 › 시트 정렬에서 고릅니다.</p>
+            <h3>사이드바 순서</h3>
+            <div className="sec-order">
+              {secList.map((id, i) => (
+                <div key={id}>
+                  <span>{SECTIONS.find(([k]) => k === id)?.[1]}</span>
+                  <button disabled={i === 0} onClick={() => moveSection(id, -1)} title="위로">
+                    ↑
+                  </button>
+                  <button disabled={i === secList.length - 1} onClick={() => moveSection(id, 1)} title="아래로">
+                    ↓
+                  </button>
+                </div>
+              ))}
+            </div>
+            </>
+            )}
+            {sTab === "accounts" && (
+            <>
+            <h3>발행 계정</h3>
+            <AccountSettings />
             </>
             )}
             {sTab === "ai" && (
@@ -4113,6 +4623,15 @@ export function App() {
                     {label}
                   </button>
                 ))}
+                {/* 발행 대상도 같은 줄에 (Ulysses) */}
+                {pubAccounts.map((a) => (
+                  <button key={a.id} className="pub-tab" title={`${a.name}에 발행`} onClick={() => (setExportOpen(false), setPublishAccount(a.id), setPublishOpen(true))}>
+                    {a.name}
+                  </button>
+                ))}
+                <button className="pub-tab add" title="발행 계정 추가 (설정 › 계정)" onClick={() => (setExportOpen(false), setSTab("accounts"), setSettings(true))}>
+                  ＋ 발행
+                </button>
               </div>
             </div>
             <div className="ex-body">
@@ -4127,16 +4646,35 @@ export function App() {
                 {["pdf", "docx", "epub", "rtf", "html"].includes(exFormat) && (
                   <>
                     <h3>스타일</h3>
+                    {/* Ulysses처럼 스타일을 작은 쪽 그림으로 줄지어 보이고 눌러서 고름 */}
+                    <div className="style-cards">
+                      {styles.map((st) => (
+                        <button
+                          key={st.id}
+                          className={`style-card${styleId === st.id ? " on" : ""}`}
+                          title={`${st.name} — ${st.size}pt · 줄 간격 ${st.lineHeight}${st.justify ? " · 양쪽 맞춤" : ""}`}
+                          onClick={() => pickStyle(st.id)}
+                          onDoubleClick={() => setStyleEdit(st)}
+                        >
+                          <span
+                            className="sc-page"
+                            style={{
+                              fontFamily: st.font === "sans" ? FONTS.sans : st.font === "mono" ? FONTS.mono : FONTS.serif,
+                              textAlign: st.justify ? "justify" : "left",
+                            }}
+                          >
+                            <b style={{ textAlign: st.centerHeadings ? "center" : "left" }}>제목</b>
+                            <i style={{ textIndent: st.indent ? "1em" : 0, lineHeight: st.lineHeight * 0.8 }}>가나다라 마바사 아자차카 타파하 가나다라</i>
+                          </span>
+                          <span className="sc-name">
+                            {st.name}
+                            {st.builtin ? "" : " ★"}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                     <div className="ex-style">
-                      <select value={styleId} onChange={(e) => pickStyle(e.target.value)}>
-                        {styles.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name}
-                            {s.builtin ? "" : " ★"}
-                          </option>
-                        ))}
-                      </select>
-                      <button onClick={() => setStyleEdit(styles.find((s) => s.id === styleId) ?? styles[0] ?? null)}>편집…</button>
+                      <button onClick={() => setStyleEdit(styles.find((s) => s.id === styleId) ?? styles[0] ?? null)}>스타일 편집…</button>
                     </div>
                     <div className="ex-style">
                       <button
@@ -4256,8 +4794,8 @@ export function App() {
           <div
             className="ctx-menu menu-list"
             style={{
-              left: Math.min(ctx.x, window.innerWidth - 230),
-              top: Math.min(ctx.y, window.innerHeight - 260),
+              left: Math.min(ctx.x, window.innerWidth - 250),
+              top: Math.max(8, Math.min(ctx.y, window.innerHeight - 540)),
             }}
             onMouseDown={(e) => e.stopPropagation()}
           >
@@ -4302,9 +4840,71 @@ export function App() {
                       커서 자리에서 나누기
                     </button>
                   )}
-                  {isCur && (
-                    <button onClick={go(copyLink)}>이 글 링크 복사</button>
+                  <div className="ctx-sep" />
+                  {!file && (
+                    <button
+                      onClick={go(() =>
+                        setMovePick(picked.includes(r.path) ? picked : [r.path]),
+                      )}
+                    >
+                      다른 그룹으로 옮기기…
+                    </button>
                   )}
+                  <button
+                    onClick={go(async () => {
+                      await open(r.path);
+                      setExportOpen(true);
+                    })}
+                  >
+                    내보내기…
+                  </button>
+                  {!file && (
+                    <button
+                      onClick={go(async () => {
+                        await open(r.path);
+                        setDash(true);
+                        setDashTab("overview");
+                      })}
+                    >
+                      키워드·목표…
+                    </button>
+                  )}
+                  <button
+                    onClick={go(async () => {
+                      await navigator.clipboard.writeText(
+                        await api.exportSheets([r.path], "md", "", styleId),
+                      );
+                      say("마크다운으로 복사했습니다");
+                    })}
+                  >
+                    마크다운으로 복사
+                  </button>
+                  <button
+                    onClick={go(async () => {
+                      const html = await api.exportSheets([r.path], "fragment", "", styleId);
+                      const text = await api.exportSheets([r.path], "txt", "", styleId);
+                      await navigator.clipboard.write([
+                        new ClipboardItem({
+                          "text/html": new Blob([html], { type: "text/html" }),
+                          "text/plain": new Blob([text], { type: "text/plain" }),
+                        }),
+                      ]);
+                      say("서식 있는 글로 복사했습니다 (워드·한글·메일에 붙여 넣기)");
+                    })}
+                  >
+                    서식 있는 글로 복사
+                  </button>
+                  <button
+                    onClick={go(async () => {
+                      const url = file
+                        ? encodeURI(r.path.split(/[/\\]/).pop() ?? "").replace(/\(/g, "%28").replace(/\)/g, "%29")
+                        : `${SHEET_LINK}${r.id}`;
+                      await navigator.clipboard.writeText(`[${r.title || "글"}](${url})`);
+                      say("링크를 복사했습니다 — 다른 글에 붙여 넣고 ⌘+클릭하면 이 글이 열립니다");
+                    })}
+                  >
+                    이 글 링크 복사
+                  </button>
                   {file && (
                     <button
                       onClick={go(() =>
@@ -4336,6 +4936,153 @@ export function App() {
         </div>
       )}
 
+      {statPop && stats && current && (
+        <div className="ctx-back" onMouseDown={() => setStatPop(false)}>
+          <div className="stat-pop" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="통계">
+            <b>통계{selStats ? " — 고른 글 / 전체" : ""}</b>
+            <table>
+              <tbody>
+                {(
+                  [
+                    ["글자", "chars"],
+                    ["공백 뺀 글자", "charsNoSpace"],
+                    ["어절(단어)", "words"],
+                    ["문장", "sentences"],
+                    ["문단", "paragraphs"],
+                    ["원고지(200자)", "manuscriptPages"],
+                  ] as const
+                ).map(([l, k]) => (
+                  <tr key={k}>
+                    <td>{l}</td>
+                    <td>
+                      {selStats && <span className="sel-n">{selStats[k].toLocaleString()} / </span>}
+                      {stats[k].toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+                <tr>
+                  <td>읽기 시간</td>
+                  <td>{fmtSecs(stats.readingSeconds)}</td>
+                </tr>
+                <tr>
+                  <td>말하기 시간</td>
+                  <td>{fmtSecs(Math.round(stats.chars / 5))}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div className="stat-unit">
+              <span>위에 보일 것</span>
+              {(
+                [
+                  ["chars", "글자"],
+                  ["words", "어절"],
+                  ["pages", "원고지"],
+                ] as const
+              ).map(([k, l]) => (
+                <button key={k} className={prefs.counter === k ? "on" : ""} onClick={() => setPrefs({ ...prefs, counter: k })}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      {menu && (
+        <div
+          className="ctx-back"
+          onMouseDown={() => setMenu(null)}
+          onContextMenu={(e) => (e.preventDefault(), setMenu(null))}
+        >
+          <div
+            className="ctx-menu menu-list"
+            style={{
+              left: Math.min(menu.x, window.innerWidth - 240),
+              top: Math.min(menu.y, window.innerHeight - 30 - menu.items.length * 30),
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {menu.items.map((it, i) =>
+              it.label ? (
+                <button
+                  key={i}
+                  className={it.danger ? "danger" : ""}
+                  disabled={it.off}
+                  onClick={() => {
+                    setMenu(null);
+                    void it.run?.();
+                  }}
+                >
+                  <span className="grow-l">{it.label}</span>
+                  {it.key && <kbd>{it.key}</kbd>}
+                </button>
+              ) : (
+                <div key={i} className="ctx-sep" />
+              ),
+            )}
+          </div>
+        </div>
+      )}
+      {movePick && tree && (
+        <Palette
+          placeholder={`옮길 그룹 (${movePick.length}개 시트)`}
+          load={async (q) => {
+            const out: { key: string; title: string; sub?: string }[] = [{ key: tree.inbox, title: "문서함" }];
+            const walk = (ns: TreeNode[], path: string) =>
+              ns.forEach((n) => {
+                out.push({ key: n.path, title: n.name, sub: path || undefined });
+                walk(n.children, path ? `${path} › ${n.name}` : n.name);
+              });
+            walk(tree.groups, "");
+            for (const p of tree.projects.filter((x) => !x.archived)) {
+              out.push({ key: p.main, title: p.name, sub: "프로젝트" });
+              walk(p.groups, p.name);
+            }
+            const t = q.trim();
+            return t ? out.filter((x) => `${x.title} ${x.sub ?? ""}`.includes(t)) : out;
+          }}
+          onPick={(it) => {
+            const paths = movePick;
+            setMovePick(null);
+            void dropSheets(paths, { into: { group: it.key } } as DropResult);
+          }}
+          onClose={() => setMovePick(null)}
+        />
+      )}
+      {listCtx && (
+        <div
+          className="ctx-back"
+          onMouseDown={() => setListCtx(null)}
+          onContextMenu={(e) => (e.preventDefault(), setListCtx(null))}
+        >
+          <div
+            className="ctx-menu menu-list"
+            style={{
+              left: Math.min(listCtx.x, window.innerWidth - 230),
+              top: Math.min(listCtx.y, window.innerHeight - 280),
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {place?.kind !== "trash" && place?.kind !== "filter" && (
+              <>
+                <button onClick={() => (setListCtx(null), void newSheet())}>새 시트 (⌘N)</button>
+                <div className="ctx-sep" />
+              </>
+            )}
+            <div className="ctx-label">정렬</div>
+            {SORTS.map(([k, l]) => (
+              <button key={k} onClick={() => (setListCtx(null), setSortMode(k))}>
+                <span className="ck">{sortMode === k ? "✓" : ""}</span>
+                {l}
+              </button>
+            ))}
+            <div className="ctx-sep" />
+            <button onClick={() => (setListCtx(null), toggleSortRev())}>
+              <span className="ck">{sortRev ? "✓" : ""}</span>
+              거꾸로
+            </button>
+          </div>
+        </div>
+      )}
       {gctx && (
         <div
           className="ctx-back"
@@ -4407,7 +5154,7 @@ export function App() {
 
       {groupDlg && (
         <GroupDialog
-          title={groupDlg.mode === "new" ? "새로운 그룹" : "그룹 편집"}
+          title={groupDlg.mode === "new" ? "새로운 그룹" : groupDlg.mode === "project" ? "프로젝트 편집" : "그룹 편집"}
           value={groupDlg.draft}
           onCancel={() => setGroupDlg(null)}
           onDone={(g) => void finishGroup(g)}
@@ -4434,11 +5181,12 @@ export function App() {
 
       {publishOpen && (
         <PublishPanel
+          account={publishAccount}
           sheetPaths={current ? [current.path] : []}
           groupPaths={place?.kind === "trash" ? [] : rows.map((r) => r.path)}
           groupName={place?.name ?? ""}
           tags={currentRow?.keywords ?? []}
-          onClose={() => setPublishOpen(false)}
+          onClose={() => (setPublishOpen(false), setPublishAccount(undefined))}
           say={say}
         />
       )}
@@ -4514,11 +5262,15 @@ function DashSection({
   title,
   children,
   action,
+  hide,
 }: {
   title: string;
   children: ReactNode;
   action?: ReactNode;
+  /** 대시보드 › 보일 칸에서 끈 칸 */
+  hide?: boolean;
 }) {
+  if (hide) return null;
   return (
     <section className="dsec">
       <div className="dsec-title">

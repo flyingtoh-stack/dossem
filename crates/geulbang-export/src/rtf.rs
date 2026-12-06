@@ -31,7 +31,8 @@ fn inline(line: &str) -> String {
         out.push_str(&esc(&line[pos..m.start]));
         let text = &line[m.text_start..m.text_end];
         match m.kind {
-            InlineKind::Delete | InlineKind::Comment => {}
+            InlineKind::Delete | InlineKind::Comment | InlineKind::Deletion => {}
+            InlineKind::Insertion => out.push_str(&inline(text)),
             InlineKind::Strong => out.push_str(&format!("{{\\b {}}}", inline(text))),
             InlineKind::Emphasis => out.push_str(&format!("{{\\i {}}}", inline(text))),
             InlineKind::Mark => out.push_str(&format!("{{\\highlight1 {}}}", inline(text))),

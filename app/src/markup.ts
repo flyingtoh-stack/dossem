@@ -77,6 +77,10 @@ class FootnoteWidget extends WidgetType {
     el.title = this.note;
     return el;
   }
+  // 눌러서 각주 편집 창을 열 수 있게 (에디터가 이벤트를 받음)
+  ignoreEvent() {
+    return false;
+  }
 }
 
 /** 본문 그림 미리보기 (그림 줄 아래) */
@@ -163,6 +167,13 @@ function build(view: EditorView, lines: Line[], opts: MarkupOptions): Decoration
         // 글만 보이고 주소·메모는 숨김
         marks.push([m.s, m.ts, hidden]);
         marks.push([m.ts, m.te, Decoration.mark({ class: `gb-${m.k}`, attributes: m.xs != null && m.xe != null ? { title: doc.sliceString(m.xs, m.xe) } : {} })]);
+        marks.push([m.te, m.e, hidden]);
+        continue;
+      }
+      if (m.k === 'insertion' || m.k === 'deletion') {
+        // 수정 모드 표시: 기호는 늘 숨기고 넣은 글(초록 밑줄)·지운 글(빨간 줄)만
+        marks.push([m.s, m.ts, hidden]);
+        if (m.te > m.ts) marks.push([m.ts, m.te, Decoration.mark({ class: `gb-${m.k}`, attributes: { title: m.k === 'insertion' ? '넣은 글 (수정 모드)' : '지운 글 (수정 모드)' } })]);
         marks.push([m.te, m.e, hidden]);
         continue;
       }

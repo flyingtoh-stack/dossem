@@ -12,6 +12,8 @@ export interface TreeNode {
 export interface ProjectView {
   path: string;
   name: string;
+  icon?: string | null;
+  color?: string | null;
   archived: boolean;
   main: string;
   extras: string;
@@ -22,6 +24,7 @@ export interface LibraryTree {
   root: string;
   inbox: string;
   inboxCount: number;
+  trashCount: number;
   notes: string;
   trash: string;
   groups: TreeNode[];
@@ -140,6 +143,8 @@ export interface ExportStyle {
   pageNumbers?: boolean;
   /** 양면 인쇄 (안쪽 여백 넓게) */
   mirror?: boolean;
+  /** 낱말 끊기 (하이픈) */
+  hyphenate?: boolean;
 }
 export type PublishKind = "wordPress" | "ghost" | "microBlog";
 /** 교정 결과 한 가지 */
@@ -289,6 +294,10 @@ export interface Api {
   newFile(dir: string, text?: string): Promise<SheetRow>;
   trashFile(path: string): Promise<string>;
   openFile(path: string): Promise<string>;
+  /** ‘파일 열기’ 목록에서 빼기 (파일은 그대로) */
+  closeFile(path: string): Promise<void>;
+  /** ‘파일 열기’에 모인 파일들 */
+  openedRows(): Promise<SheetRow[]>;
   importToInbox(path: string): Promise<SheetRow>;
   pickFolder(): Promise<string | null>;
   pickFiles(): Promise<string[]>;
@@ -337,6 +346,8 @@ export interface Api {
   backupNow(): Promise<void>;
   openBackups(): Promise<void>;
   // 프로젝트 메뉴·템플릿
+  /** 프로젝트 이름·아이콘·색 */
+  setProjectLook(project: string, name: string, icon: string | null, color: string | null): Promise<void>;
   renameProject(project: string, name: string): Promise<void>;
   setProjectArchived(project: string, archived: boolean): Promise<void>;
   templates(project: string): Promise<SheetRow[]>;
@@ -543,6 +554,8 @@ const tauriApi: Api = {
   newFile: (dir, text) => invoke("new_file", { dir, text: text ?? null }),
   trashFile: (path) => invoke("trash_file", { path }),
   openFile: (path) => invoke("open_file", { path }),
+  closeFile: (path) => invoke("close_file", { path }),
+  openedRows: () => invoke("opened_rows"),
   importToInbox: (path) => invoke("import_to_inbox", { path }),
   pickFolder: async () => {
     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -618,6 +631,8 @@ const tauriApi: Api = {
     invoke("set_project_export_style", { project, style }),
   backupNow: () => invoke("backup_now"),
   openBackups: () => invoke("open_backups"),
+  setProjectLook: (project, name, icon, color) =>
+    invoke("set_project_look", { project, name, icon, color }),
   renameProject: (project, name) => invoke("rename_project", { project, name }),
   setProjectArchived: (project, archived) =>
     invoke("set_project_archived", { project, archived }),
@@ -689,6 +704,7 @@ function memoryApi(): Api {
     root: "/lib",
     inbox: "/lib/notes/inbox",
     inboxCount: 2,
+    trashCount: 0,
     notes: "/lib/notes",
     trash: "/lib/trash",
     groups: [{ path: "/lib/notes/g1", name: "수필", icon: null, children: [] }],
@@ -1033,6 +1049,8 @@ function memoryApi(): Api {
     },
     trashFile: async (p) => p,
     openFile: async (p) => p,
+    closeFile: async () => {},
+    openedRows: async () => [],
     importToInbox: async () => row(add(tree.inbox, "")),
     pickFolder: async () => null,
     pickFiles: async () => [],
@@ -1189,6 +1207,7 @@ function memoryApi(): Api {
       { label: "Georgia", family: "Georgia" },
       { label: "Times New Roman", family: "Times New Roman" },
     ],
+    setProjectLook: async () => {},
     renameProject: async (proj, name) => {
       const p = tree.projects.find((x) => x.path === proj);
       if (p) p.name = name;

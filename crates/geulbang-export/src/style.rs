@@ -45,6 +45,9 @@ pub struct ExportStyle {
     /// 양면 인쇄 (안쪽 여백을 더 넓게, 왼쪽·오른쪽 쪽이 거울처럼)
     #[serde(default)]
     pub mirror: bool,
+    /// 낱말 끊기 (영문 등 줄 끝에서 하이픈으로 나눔, Ulysses ‘하이픈 넣기’)
+    #[serde(default)]
+    pub hyphenate: bool,
 }
 
 fn a4() -> String {
@@ -124,6 +127,7 @@ impl ExportStyle {
             header: String::new(),
             page_numbers: false,
             mirror: false,
+            hyphenate: false,
         }
     }
 }
@@ -238,13 +242,18 @@ pub fn css(s: &ExportStyle, scope: &str) -> String {
         "left"
     };
     let head_align = if s.center_headings { "center" } else { "left" };
+    let hyph = if s.hyphenate {
+        "auto;-webkit-hyphens:auto"
+    } else {
+        "manual"
+    };
     let indent = if s.indent > 0.0 {
         format!("{}em", s.indent)
     } else {
         "0".into()
     };
     format!(
-        "{root}{{font-family:{fam};font-size:{size}pt;line-height:{lh};color:#111;word-break:keep-all;text-align:{align}}}\
+        "{root}{{font-family:{fam};font-size:{size}pt;line-height:{lh};color:#111;word-break:keep-all;text-align:{align};hyphens:{hyph}}}\
     {p}{{margin:0 0 {gap}em;text-indent:{indent};orphans:2;widows:2}}\
     {h}{{line-height:1.3;text-align:{head_align};text-indent:0;break-after:avoid}}\
     {h1}{{font-size:1.75em;margin:0 0 1em}}{h2}{{font-size:1.35em;margin:1.6em 0 .6em}}{h3}{{font-size:1.15em;margin:1.3em 0 .5em}}\

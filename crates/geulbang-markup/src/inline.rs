@@ -27,6 +27,10 @@ pub enum InlineKind {
     Footnote,
     /// `{글}{>>메모<<}`
     Annotation,
+    /// `{++넣은 글++}` 수정 모드: 넣은 글 (내보내기에서는 받은 것으로)
+    Insertion,
+    /// `{--지운 글--}` 수정 모드: 지운 글 (내보내기·통계에서 빠짐)
+    Deletion,
     /// `$수식$`
     Math,
 }
@@ -93,6 +97,24 @@ fn at(line: &str, i: usize) -> Option<Inline> {
             extra: None,
         });
     }
+    // 수정 모드 표시 `{++…++}`·`{--…--}` (빈 것도 표시로 봄)
+    for (open, close, kind) in [
+        ("{++", "++}", InlineKind::Insertion),
+        ("{--", "--}", InlineKind::Deletion),
+    ] {
+        if rest.starts_with(open) {
+            let from = i + open.len();
+            let rel = line[from..].find(close)?;
+            return Some(Inline {
+                kind,
+                start: i,
+                end: from + rel + close.len(),
+                text_start: from,
+                text_end: from + rel,
+                extra: None,
+            });
+        }
+    }
     if rest.starts_with('{') && !rest.starts_with("{>>") {
         let close = find_close(line, i + 1, '{', '}')?;
         let after = &line[close + 1..];
@@ -141,12 +163,21 @@ fn at(line: &str, i: usize) -> Option<Inline> {
         None
     };
     if let Some(mark) = single {
-        let word = |c: char| c.is_alphanumeric() || c == '_' || c == '*';
-        let prev_alnum = line[..i].chars().last().is_some_and(word);
-        if !prev_alnum {
+        // 막는 것은 영문·숫자 낱말 속(snake_case, 2*3)과 같은 기호가 겹친 경우뿐.
+        // 한글 조사가 바로 붙은 `_글자_를`, 굵게 안의 `**_기울임_**` 은 기울임이다.
+        // 여는 기호 앞이 글자(한글 포함)면 낱말 속 밑줄 — `소개영상_대본_배경` 은 기울임 아님
+        let m = mark.chars().next().unwrap_or('_');
+        let prev_word = line[..i]
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_alphanumeric() || c == m);
+        if !prev_word {
             let found = pair(line, i, mark, InlineKind::Emphasis)?;
-            let next_alnum = line[found.end..].chars().next().is_some_and(word);
-            if !next_alnum {
+            let next_word = line[found.end..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == m);
+            if !next_word {
                 return Some(found);
             }
         }
@@ -256,6 +287,32 @@ mod tests {
                 (InlineKind::Raw, "원시"),
             ]
         );
+    }
+
+    #[test]
+    fn revisions() {
+        assert_eq!(
+            found("가{++넣음++}나{--지움--}다{++++}"),
+            vec![
+                (InlineKind::Insertion, "넣음"),
+                (InlineKind::Deletion, "지움"),
+                (InlineKind::Insertion, ""),
+            ]
+        );
+        // 주석은 그대로
+        assert_eq!(found("{글}{>>메모<<}")[0].0, InlineKind::Annotation);
+    }
+
+    #[test]
+    fn korean_emphasis() {
+        // 한글 조사가 바로 붙어도, 굵게 안에 있어도 기울임
+        assert_eq!(found("_글자_를 봄"), vec![(InlineKind::Emphasis, "글자")]);
+        assert_eq!(found("**_주제_**면"), vec![(InlineKind::Strong, "_주제_")]);
+        assert_eq!(found("_주제_"), vec![(InlineKind::Emphasis, "주제")]);
+        assert_eq!(found("*별표*를"), vec![(InlineKind::Emphasis, "별표")]);
+        // 파일 이름 속 밑줄은 아님
+        assert!(found("01_시작하기.md 와 02_다음.md").is_empty());
+        assert!(found("2026-11-19_소개영상_대본_배경.md").is_empty());
     }
 
     #[test]

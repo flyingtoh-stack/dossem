@@ -84,8 +84,13 @@ fn visible_text(line: &str, code: bool) -> String {
     for m in parse_inline(line) {
         out.push_str(&line[pos..m.start]);
         match m.kind {
-            InlineKind::Delete | InlineKind::Comment | InlineKind::Raw | InlineKind::Footnote => {}
-            InlineKind::Strong
+            InlineKind::Delete
+            | InlineKind::Comment
+            | InlineKind::Raw
+            | InlineKind::Footnote
+            | InlineKind::Deletion => {}
+            InlineKind::Insertion
+            | InlineKind::Strong
             | InlineKind::Emphasis
             | InlineKind::Mark
             | InlineKind::Annotation => {

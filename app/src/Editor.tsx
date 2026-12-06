@@ -1,10 +1,12 @@
 // 에디터: CodeMirror 6 + 실시간 마크업(Rust WASM) + 집중 기능 + 자동 저장(한글 조합 중에는 미룸)
-import { useEffect, useImperativeHandle, useRef, type Ref, type MouseEvent as RMouseEvent } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref, type MouseEvent as RMouseEvent } from 'react';
+import { BubblePop, bubbleAt, type BubbleInfo } from './Bubble';
+import { revisionMode, resolveSpans, spanAtCursor, stepSpan } from './revision';
 import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, search, openSearchPanel } from '@codemirror/search';
-import { liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, selectionSpaces, type Highlight, type Fixed, type Stats, type Line } from './markup';
+import { parse, liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, selectionSpaces, type Highlight, type Fixed, type Stats, type Line } from './markup';
 import { paragraphNumbers } from './paragraphs';
 import { codeHighlight, htmlHasFormatting, htmlToMarkdown, mathView, type MarkSet } from './rich';
 
@@ -35,6 +37,12 @@ export interface EditorHandle {
   selection(): { from: number; to: number; text: string };
   /** 커서가 있는 문단(줄) */
   paragraph(): { from: number; to: number; text: string };
+  /** 수정 모드: 다음·이전 고친 곳 */
+  revStep(dir: 1 | -1): boolean;
+  /** 수정 모드: 받기(true)·버리기(false) — all이면 전부, 아니면 커서 자리 것. 처리한 수 */
+  revResolve(accept: boolean, all: boolean): number;
+  /** 문단 마크업(제목·인용·목록…)을 고른 줄들의 맨 앞에 — 같은 것이면 풀기 (Ulysses 방식) */
+  lineFormat(prefix: string): void;
   /** 커서 앞 글 (최대 n자) */
   before(n: number): string;
   replaceRange(from: number, to: number, text: string): void;
@@ -65,6 +73,8 @@ interface Props {
   onPasteImage?(file: File): Promise<string | null>;
   /** 열 때 에디터로 초점을 옮길지 (목록에서 고를 때는 목록에 둠) */
   focusOnOpen?(): boolean;
+  /** 수정 모드 (고친 곳을 표시로 남김) */
+  revision?: boolean;
   handle?: Ref<EditorHandle>;
 }
 
@@ -114,16 +124,41 @@ function tableTab(dir: 1 | -1) {
   };
 }
 
-/** 표 줄 끝에서 ⏎: 같은 칸 수의 새 줄 */
+/** 표 안에서 ⏎ (Ulysses 방식)
+ *  - 머리 줄에서: 구분 줄(|---|)과 빈 줄을 함께 넣고 첫 칸으로
+ *  - 내용 줄에서(커서가 어디 있든): 같은 칸 수의 새 줄을 아래에 넣고 첫 칸으로
+ *  - 빈 줄에서: 그 빈 줄을 지우고 표 밖 새 문단으로 (표에서 빠져나오기) */
 function tableEnter(view: EditorView, force = false): boolean {
   const { state } = view;
   const sel = state.selection.main;
   const line = state.doc.lineAt(sel.head);
-  if (!tableLine(line.text) || (!force && sel.head !== line.to)) return false;
-  const cells = Math.max(1, line.text.trim().split('|').length - 2);
+  if (!tableLine(line.text)) return false;
+  const isSepLine = (t: string) => /^[\s|:\-]+$/.test(t) && t.includes('-');
+  if (isSepLine(line.text)) return false;
+  const cells = Math.max(1, rowCellCount(line.text));
+  const empty = line.text.trim().replace(/\\\|/g, 'x').split('|').slice(1, -1).every((c) => !c.trim());
+  // (Tab으로 넘어온 것은 빠져나가지 않고 새 줄만)
+  if (empty && !force) {
+    // 빈 줄 지우고 표 아래 빈 문단
+    const prev = line.number > 1 ? state.doc.line(line.number - 1) : null;
+    const from = prev ? prev.to : line.from;
+    view.dispatch({ changes: { from, to: line.to, insert: '\n\n' }, selection: { anchor: from + 2 }, scrollIntoView: true });
+    return true;
+  }
+  const prev = line.number > 1 ? state.doc.line(line.number - 1).text : '';
+  const next = line.number < state.doc.lines ? state.doc.line(line.number + 1).text : '';
+  const header = !tableLine(prev) && !isSepLine(next);
+  const sepRow = `\n|${'---|'.repeat(cells)}`;
   const row = `\n|${'  |'.repeat(cells)}`;
-  view.dispatch({ changes: { from: line.to, insert: row }, selection: { anchor: line.to + 3 }, scrollIntoView: true });
+  const ins = header ? sepRow + row : row;
+  const at = line.to + ins.length - row.length + 3;
+  view.dispatch({ changes: { from: line.to, insert: ins }, selection: { anchor: at }, scrollIntoView: true });
   return true;
+}
+
+/** 표 줄의 칸 수 (`\|`는 칸 나눔 아님) */
+function rowCellCount(t: string): number {
+  return t.trim().replace(/\\\|/g, 'x').split('|').length - 2;
 }
 
 /** 목록 이어 쓰기: 목록 줄에서 ⏎ 하면 같은 기호로 다음 줄, 빈 항목에서 ⏎ 하면 목록 끝 */
@@ -144,12 +179,15 @@ function continueList(view: EditorView): boolean {
   return true;
 }
 
-export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc, onOpenUrl, onSelection, onSelectionText, onTyping, onPasteImage, focusOnOpen, handle }: Props) {
+export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc, onOpenUrl, onSelection, onSelectionText, onTyping, onPasteImage, focusOnOpen, revision, handle }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const focusComp = useRef(new Compartment());
+  const revComp = useRef(new Compartment());
+  const revRef = useRef(!!revision);
+  revRef.current = !!revision;
   const pending = useRef<{ timer: number; path: string } | null>(null);
   const saveRef = useRef(onSave);
   saveRef.current = onSave;
@@ -157,6 +195,8 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
   statsRef.current = onStats;
   const cursorRef = useRef(onCursor);
   cursorRef.current = onCursor;
+  const [bubble, setBubble] = useState<BubbleInfo | null>(null);
+  const bubbleRef = useRef(setBubble);
   const extra = useRef({ imageSrc, onOpenUrl, onSelection, onSelectionText, onTyping, onPasteImage, focusOnOpen });
   extra.current = { imageSrc, onOpenUrl, onSelection, onSelectionText, onTyping, onPasteImage, focusOnOpen };
 
@@ -216,6 +256,17 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
         keymap.of([{ key: 'Enter', run: (v) => tableEnter(v) || continueList(v) }, { key: 'Tab', run: tableTab(1) }, { key: 'Shift-Tab', run: tableTab(-1) }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         liveMarkup((s, l, t) => statsRef.current(s, l, t), { image: (raw) => extra.current.imageSrc?.(raw) ?? null }),
         linkClick((u) => extra.current.onOpenUrl?.(u)),
+        // 거품(링크·각주·주석·그림)을 누르면 편집 창
+        EditorView.domEventHandlers({
+          mousedown(e, v) {
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
+            const b = bubbleAt(v, e.target as HTMLElement);
+            if (!b) return false;
+            e.preventDefault();
+            bubbleRef.current(b);
+            return true;
+          },
+        }),
         tableView,
         tableArrows,
         mathView,
@@ -254,6 +305,7 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
           },
         }),
         focusComp.current.of(focusExt()),
+        revComp.current.of(revRef.current ? revisionMode() : []),
         EditorView.contentAttributes.of({ spellcheck: 'true', lang: 'ko', autocorrect: 'on' }),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) {
@@ -321,27 +373,25 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
         v.focus();
         return;
       }
-      // ② 커서·고른 글을 둘러싼 같은 표시 찾기 (같은 줄 안)
-      const i = lt.lastIndexOf(before, Math.max(0, fromOff - bl));
-      const j = lt.indexOf(after, toOff);
-      if (i >= 0 && j >= 0 && i + bl <= fromOff && j >= toOff) {
-        const between = lt.slice(i + bl, j);
-        const sameMark = before === after && between.includes(before);
-        // '*' 하나짜리 기울임과 '**' 굵게가 섞이지 않게
-        const glued = before.length === 1 && (lt[i - 1] === before || lt[j + al] === after);
-        if (!sameMark && !glued) {
-          const a = line.from + i;
-          const b = line.from + j;
-          v.dispatch({
-            changes: [
-              { from: a, to: a + bl, insert: '' },
-              { from: b, to: b + al, insert: '' },
-            ],
-            selection: { anchor: sel.from - bl, head: sel.to - bl },
-          });
-          v.focus();
-          return;
-        }
+      // ② 커서·고른 글을 둘러싼 같은 표시 찾기 — 마크업 분석으로 ‘진짜 그 표시’인 구간만 (파일 이름의 _ 같은 것은 건드리지 않음)
+      const spans: { s: number; e: number; ts: number; te: number }[] = [];
+      const walk = (xs: { s: number; e: number; ts: number; te: number; i?: unknown }[]) => xs.forEach((x) => (spans.push(x), Array.isArray(x.i) && walk(x.i as typeof xs)));
+      for (const ln of parse(lt)) walk(ln.i);
+      const hit = spans
+        .filter((x) => x.s <= fromOff && x.e >= toOff && x.ts === x.s + bl && x.te === x.e - al && lt.startsWith(before, x.s) && lt.slice(x.e - al, x.e) === after)
+        .sort((p, q) => p.e - p.s - (q.e - q.s))[0];
+      if (hit) {
+        const a = line.from + hit.s;
+        const b = line.from + hit.te;
+        v.dispatch({
+          changes: [
+            { from: a, to: a + bl, insert: '' },
+            { from: b, to: b + al, insert: '' },
+          ],
+          selection: { anchor: Math.max(a, sel.from - bl), head: Math.max(a, Math.min(sel.to, b) - bl) },
+        });
+        v.focus();
+        return;
       }
       // ③ 감싸기 (고른 글이 없으면 빈 표시 쌍 사이에 커서)
       v.dispatch({ changes: { from: sel.from, to: sel.to, insert: before + inner + after }, selection: { anchor: sel.from + bl, head: sel.from + bl + inner.length } });
@@ -372,6 +422,41 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
       if (!v) return { from: 0, to: 0, text: '' };
       const r = v.state.selection.main;
       return { from: r.from, to: r.to, text: v.state.sliceDoc(r.from, r.to) };
+    },
+    revStep(dir) {
+      const v = view.current;
+      return v ? stepSpan(v, dir) : false;
+    },
+    revResolve(accept, all) {
+      const v = view.current;
+      if (!v) return 0;
+      if (all) return resolveSpans(v, accept);
+      const sp = spanAtCursor(v);
+      if (!sp) return 0;
+      resolveSpans(v, accept, sp);
+      v.focus();
+      return 1;
+    },
+    lineFormat(prefix) {
+      const v = view.current;
+      if (!v) return;
+      const st = v.state;
+      const sel = st.selection.main;
+      const a = st.doc.lineAt(sel.from).number;
+      const z = st.doc.lineAt(sel.to).number;
+      const head = /^(#{1,6} |> |[-*+] |\d+\. |%% )/;
+      const first = st.doc.line(a).text.match(head)?.[0] ?? '';
+      const same = first === prefix || (/^\d+\. $/.test(prefix) && /^\d+\. $/.test(first));
+      const changes = [];
+      let n = 1;
+      for (let i = a; i <= z; i++) {
+        const ln = st.doc.line(i);
+        const cur = ln.text.match(head)?.[0] ?? '';
+        const next = same ? '' : /^\d+\. $/.test(prefix) ? `${n++}. ` : prefix;
+        changes.push({ from: ln.from, to: ln.from + cur.length, insert: next });
+      }
+      v.dispatch({ changes, scrollIntoView: true });
+      v.focus();
     },
     paragraph() {
       const v = view.current;
@@ -474,6 +559,10 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
     },
   }));
 
+  useEffect(() => {
+    view.current?.dispatch({ effects: revComp.current.reconfigure(revision ? revisionMode() : []) });
+  }, [revision]);
+
   // 글 아래 빈 곳을 눌러도 바로 쓸 수 있게: 끝에 커서를 두고 초점
   const focusEnd = (e: RMouseEvent) => {
     const v = view.current;
@@ -485,5 +574,28 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
     v.focus();
   };
 
-  return <div className="editor-host" ref={host} onMouseDown={focusEnd} />;
+  return (
+    <>
+      <div className="editor-host" ref={host} onMouseDown={focusEnd} />
+      {bubble && (
+        <BubblePop
+          info={bubble}
+          onApply={(m) => {
+            const v = view.current;
+            if (!v) return;
+            v.dispatch({ changes: { from: bubble.from, to: bubble.to, insert: m } });
+            v.focus();
+          }}
+          onRemove={(keep) => {
+            const v = view.current;
+            if (!v) return;
+            v.dispatch({ changes: { from: bubble.from, to: bubble.to, insert: keep }, selection: { anchor: bubble.from + keep.length } });
+            v.focus();
+          }}
+          onOpen={(u) => extra.current.onOpenUrl?.(u)}
+          onClose={() => setBubble(null)}
+        />
+      )}
+    </>
+  );
 }

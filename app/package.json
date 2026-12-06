@@ -1,12 +1,13 @@
 {
   "name": "geulbang-v2",
   "private": true,
-  "version": "0.19.3",
+  "version": "0.20.0",
   "type": "module",
   "scripts": {
     "wasm": "bash scripts/build-wasm.sh",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },

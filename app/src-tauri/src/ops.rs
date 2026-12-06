@@ -47,6 +47,8 @@ pub struct TreeNode {
 pub struct ProjectView {
     pub path: String,
     pub name: String,
+    pub icon: Option<String>,
+    pub color: Option<String>,
     pub archived: bool,
     pub main: String,
     pub extras: String,
@@ -62,6 +64,8 @@ pub struct LibraryTree {
     pub inbox: String,
     /// 문서함 시트 수
     pub inbox_count: usize,
+    /// 휴지통 시트 수
+    pub trash_count: usize,
     pub notes: String,
     pub trash: String,
     pub groups: Vec<TreeNode>,
@@ -222,6 +226,17 @@ impl AppState {
                 }
             }
         }
+        // ‘파일 열기’로 연 파일들도
+        for f in self.opened_files() {
+            if paths.contains_key(&f) {
+                continue;
+            }
+            if let Ok(doc) = self.load_file(&f) {
+                let (title, _) = title_and_preview(&doc.text, 0);
+                idx.upsert(&f, &title, &doc.text);
+                paths.insert(f.clone(), PathBuf::from(&f));
+            }
+        }
         *self.index.lock().unwrap() = idx;
         *self.paths.lock().unwrap() = paths;
         Ok(())
@@ -240,6 +255,8 @@ impl AppState {
             projects.push(ProjectView {
                 path: s(&dir),
                 name: p.name,
+                icon: p.icon,
+                color: p.color,
                 archived: p.archived.is_some(),
                 main: s(&dir.join("main")),
                 extras: s(&dir.join("extras")),
@@ -253,6 +270,11 @@ impl AppState {
             inbox_count: self
                 .lib
                 .list_sheets(&self.lib.inbox())
+                .map(|v| v.len())
+                .unwrap_or(0),
+            trash_count: self
+                .lib
+                .sheets_under(&root.join("trash"))
                 .map(|v| v.len())
                 .unwrap_or(0),
             notes: s(&notes),

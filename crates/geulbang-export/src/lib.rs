@@ -186,7 +186,8 @@ fn inline_plain(line: &str, md: bool, notes: &mut Vec<String>) -> String {
         let text = &line[m.text_start..m.text_end];
         let extra = m.extra.map(|(a, b)| &line[a..b]);
         match m.kind {
-            InlineKind::Delete | InlineKind::Comment => {}
+            InlineKind::Delete | InlineKind::Comment | InlineKind::Deletion => {}
+            InlineKind::Insertion => out.push_str(&inline_plain(text, md, notes)),
             InlineKind::Raw => out.push_str(text),
             InlineKind::Strong if md => {
                 out.push_str(&format!("**{}**", inline_plain(text, md, notes)))
@@ -343,7 +344,8 @@ fn inline_html(line: &str, notes: &mut Vec<String>) -> String {
         let text = &line[m.text_start..m.text_end];
         let extra = m.extra.map(|(a, b)| &line[a..b]);
         match m.kind {
-            InlineKind::Delete | InlineKind::Comment => {}
+            InlineKind::Delete | InlineKind::Comment | InlineKind::Deletion => {}
+            InlineKind::Insertion => out.push_str(&inline_html(text, notes)),
             InlineKind::Raw => out.push_str(text),
             InlineKind::Strong => {
                 out.push_str(&format!("<strong>{}</strong>", inline_html(text, notes)))
@@ -591,6 +593,14 @@ mod tests {
             title: "제목",
             css: None,
         }
+    }
+
+    #[test]
+    fn revisions_export_accepted() {
+        let h = to_html("가{++나++}{--다--}라");
+        assert!(h.contains("<p>가나라</p>"), "{h}");
+        let m = export(&["가{++나++}{--다--}라"], Format::Markdown, &opt());
+        assert!(m.contains("가나라"), "{m}");
     }
 
     #[test]
