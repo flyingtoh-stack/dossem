@@ -1,7 +1,7 @@
 // 에디터 실시간 마크업: Rust 해석기(WASM)가 준 결과로 꾸민다. 한글 조합 중에는 다시 해석하지 않는다.
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { Prec, RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
-import { attachImageTools, splitDest, splitLook, type ImgLook } from './imageTools';
+import { attachImageTools, floatSide, splitDest, splitLook, type ImgLook } from './imageTools';
 import { MathWidget } from './rich';
 import init, { analyze, sentences, text_stats } from './wasm/geulbang_markup_wasm.js';
 
@@ -100,6 +100,9 @@ class ImageWidget extends WidgetType {
     const wrap = document.createElement('span');
     wrap.className = 'gb-imgprev gb-img';
     wrap.dataset.a = this.look.a ?? 'left';
+    // 옆으로 글이 흐르는 그림 (v1: 100%보다 작고 왼쪽·오른쪽)
+    const fl = floatSide(this.look);
+    if (fl) wrap.dataset.float = fl;
     if (this.look.w) {
       wrap.classList.add('sized');
       wrap.style.width = `${this.look.w}%`;
@@ -109,7 +112,11 @@ class ImageWidget extends WidgetType {
     img.src = this.src;
     img.alt = '';
     img.draggable = false;
-    img.onerror = () => wrap.classList.add('broken');
+    img.onerror = () => {
+      // 원문을 숨기므로, 못 불러오면 자리 표시를 보여 준다 (눌러서 설명…·지우기)
+      wrap.classList.add('broken');
+      wrap.dataset.missing = `그림을 찾지 못했습니다 — ${decodeURIComponent(this.src.split('/').pop() ?? '')}`;
+    };
     wrap.appendChild(img);
     attachImageTools(view, wrap, this.look, imageRangeAt, this.onEdit);
     return wrap;
@@ -215,7 +222,11 @@ function build(view: EditorView, lines: Line[], opts: MarkupOptions): Decoration
       if (m.k === 'image' && opts.image && m.xs != null && m.xe != null) {
         const [raw, title] = splitDest(doc.sliceString(m.xs, m.xe));
         const src = opts.image(raw);
-        if (src) marks.push([m.e, m.e, Decoration.widget({ widget: /\.(mp4|m4v|mov|webm)$/i.test(raw) ? new VideoWidget(src) : new ImageWidget(src, splitLook(title).look, opts.imageEdit), side: 1 })]);
+        if (src) {
+          // 원문(![](경로 "w=… a=…"))은 숨기고 그림만 (Ulysses처럼). 고치기는 그림을 눌러 ‘설명…’
+          marks.push([m.s, m.e, Decoration.replace({ widget: /\.(mp4|m4v|mov|webm)$/i.test(raw) ? new VideoWidget(src) : new ImageWidget(src, splitLook(title).look, opts.imageEdit) })]);
+          continue;
+        }
       }
       if (m.ts > m.s) marks.push([m.s, m.ts, syntax]);
       if (m.te > m.ts) marks.push([m.ts, m.te, Decoration.mark({ class: `gb-${m.k}` })]);

@@ -3,6 +3,7 @@
 pub mod ai;
 pub mod arrange;
 pub mod convert;
+pub mod dragpb;
 pub mod external;
 pub mod extras;
 pub mod filters;
@@ -199,6 +200,26 @@ fn share_targets(path: String) -> Vec<share::ShareTarget> {
 #[tauri::command]
 fn share_perform(path: String, id: usize) -> R<()> {
     share::perform(&path, id)
+}
+/// 다른 앱(카탈로그 등)에서 끌어 온 그림: 파일 경로가 없을 때 맥 끌기 클립보드에서 꺼낸다 (주 스레드 밖에서)
+#[tauri::command]
+async fn drag_grab(app: tauri::AppHandle) -> R<dragpb::DragGrab> {
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|x| x.to_string())?
+        .join("dropped");
+    Ok(dragpb::grab(&dir))
+}
+/// 웹 주소의 그림 받아 오기 → 임시 파일 경로
+#[tauri::command]
+async fn fetch_image(app: tauri::AppHandle, url: String) -> R<String> {
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|x| x.to_string())?
+        .join("dropped");
+    dragpb::fetch_image(&url, &dir)
 }
 /// 이 창의 맥 NSView (공유 메뉴를 띄울 자리)
 fn view_ptr(w: &tauri::WebviewWindow) -> *mut std::ffi::c_void {
@@ -835,6 +856,8 @@ pub fn run() {
             group_to_project,
             export_project,
             share_picker,
+            drag_grab,
+            fetch_image,
             share_project,
             import_project,
             backup_list,

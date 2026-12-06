@@ -92,3 +92,13 @@ mod title_tests {
         assert_eq!(title_and_preview("", 10), (String::new(), String::new()));
     }
 }
+
+#[cfg(test)]
+mod image_title {
+    /// 그림만 있는 첫 줄은 제목이 되지 않는다 (그림을 맨 위로 옮겨도 시트 제목 그대로)
+    #[test]
+    fn image_line_skipped() {
+        let t = "![](media/투명.png \"w=25 a=right\")\n파도가 친다.";
+        assert_eq!(super::title_and_preview(t, 50).0, "파도가 친다.");
+    }
+}

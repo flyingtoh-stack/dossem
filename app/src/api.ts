@@ -300,6 +300,10 @@ export interface Api {
   shareTargets(path: string): Promise<{ id: number; title: string }[]>;
   sharePerform(path: string, id: number): Promise<void>;
   shareMail(path: string): Promise<void>;
+  /** 다른 앱(카탈로그 등)에서 끌어 온 그림을 맥 끌기 클립보드에서 꺼냄 */
+  dragGrab(): Promise<{ files: string[]; urls: string[]; types: string[] }>;
+  /** 웹 주소의 그림 받아 오기 → 임시 파일 */
+  fetchImage(url: string): Promise<string>;
   /** 맥 기본 공유 메뉴 (파일 하나, 창 안 x·y 자리) */
   sharePicker(path: string, x: number, y: number): Promise<void>;
   /** 프로젝트를 .gbproject로 묶어 맥 기본 공유 메뉴로 */
@@ -572,6 +576,8 @@ const tauriApi: Api = {
   shareTargets: (path) => invoke("share_targets", { path }),
   sharePerform: (path, id) => invoke("share_perform", { path, id }),
   shareMail: (path) => invoke("share_mail", { path }),
+  dragGrab: () => invoke("drag_grab"),
+  fetchImage: (url) => invoke("fetch_image", { url }),
   sharePicker: (path, x, y) => invoke("share_picker", { path, x, y }),
   shareProject: (project, name, x, y) => invoke("share_project", { project, name, x, y }),
   openWithApps: (path) => invoke("open_with_apps", { path }),
@@ -1075,6 +1081,10 @@ function memoryApi(): Api {
     shareTargets: async () => [],
     sharePerform: async () => {},
     shareMail: async () => {},
+    dragGrab: async () => ({ files: [], urls: [], types: [] }),
+    fetchImage: async () => {
+      throw new Error("맥 앱에서만 됩니다");
+    },
     sharePicker: async () => {
       throw new Error("공유 메뉴는 맥 앱에서만 됩니다");
     },

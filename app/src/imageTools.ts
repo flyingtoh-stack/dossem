@@ -1,10 +1,11 @@
 // 본문 그림 다루기 (도쌤 글방 v1의 그림 기능을 옮김)
-// 그림을 누르면 막대: 크기(−/+, 25·50·75·100%) · 위치(왼쪽·가운데·오른쪽) · 위·아래로 · 설명 · 지우기
-// 아래 두 모서리 손잡이를 끌면 크기, 그림을 잡고 끌면 파란 줄이 놓일 자리를 보여 주며 옮긴다.
+// 그림을 누르면 막대: 크기(−/+, 25·50·75·100%) · 위치(◧ 왼쪽+글 오른쪽 · ↔ 가운데 한 줄 · ▣ 가운데+글 양옆 · ◨ 오른쪽+글 왼쪽)
+// · 위·아래로 · 설명 · 삭제. 네 모서리 손잡이를 끌면 크기, 그림을 잡고 끌면 파란 줄이 놓일 자리를 보여 주며 옮긴다.
 // 크기·위치는 Markdown 제목 자리 맨 앞에 적는다: ![설명](그림.png "w=50 a=center 캡션") — 다른 앱에서도 깨지지 않음.
 import type { EditorView } from '@codemirror/view';
 
-export type ImgAlign = 'left' | 'center' | 'right';
+/** both = 가운데에 두고 글이 양옆을 채움 (옆 문단이 두 단으로 나뉨) */
+export type ImgAlign = 'left' | 'center' | 'right' | 'both';
 export interface ImgLook {
   w?: number;
   a?: ImgAlign;
@@ -17,7 +18,8 @@ export function splitLook(title: string): { look: ImgLook; caption: string } {
   while (words.length) {
     const [k, v] = words[0].split('=');
     if (k === 'w' && Number(v) > 0) look.w = Math.max(10, Math.min(100, Math.round(Number(v))));
-    else if (k === 'a' && (v === 'left' || v === 'center' || v === 'right')) look.a = v;
+    else if (k === 'a' && (v === 'left' || v === 'center' || v === 'right' || v === 'both')) look.a = v;
+    else if (k === 'a' && (v === 'wrap-left' || v === 'wrap-right')) look.a = v === 'wrap-left' ? 'left' : 'right';
     else break;
     words.shift();
   }
@@ -34,6 +36,12 @@ export function joinLook(look: ImgLook, caption: string): string {
 export function splitDest(inside: string): [string, string] {
   const m = /^\s*(\S+)(?:\s+"(.*)")?\s*$/.exec(inside);
   return m ? [m[1], m[2] ?? ''] : [inside.trim(), ''];
+}
+
+/** 100%보다 작고 가운데가 아니면 글이 그림 옆으로 흐른다 (v1과 같음) */
+export function floatSide(o: ImgLook): 'left' | 'right' | null {
+  if (o.a === 'center' || o.a === 'both' || (o.w ?? 100) >= 100) return null;
+  return o.a === 'right' ? 'right' : 'left';
 }
 
 export function imageMarkup(alt: string, url: string, look: ImgLook, caption: string): string {
@@ -190,23 +198,28 @@ export function attachImageTools(view: EditorView, wrap: HTMLElement, look: ImgL
   btn('+', '5% 크게', () => commit({ w: Math.min(100, cur + 5) }));
   for (const w of [25, 50, 75, 100]) btn(String(w), `크기 ${w}%`, () => commit({ w }), cur === w);
   sep();
-  const alignTo = (a: ImgAlign) => commit({ a, ...(a !== 'left' && cur >= 100 ? { w: 50 } : {}) });
-  btn('왼쪽', '왼쪽에', () => alignTo('left'), al === 'left');
-  btn('가운데', '가운데에', () => alignTo('center'), al === 'center');
-  btn('오른쪽', '오른쪽에', () => alignTo('right'), al === 'right');
+  // v1과 같게: 옆에 두면 100%일 때 50%로, 양옆 글은 40%로
+  const alignTo = (a: ImgAlign) => commit({ a, ...(a === 'both' && cur > 60 ? { w: 40 } : a !== 'center' && a !== 'both' && cur >= 100 ? { w: 50 } : {}) });
+  const ALIGNS: [ImgAlign, string, string][] = [
+    ['left', '◧', '왼쪽 — 글이 그림 오른쪽으로 흐름'],
+    ['center', '↔', '가운데 — 그림만 한 줄에'],
+    ['both', '▣', '가운데 — 글이 양옆을 채움 (옆 문단이 두 단으로 나뉨)'],
+    ['right', '◨', '오른쪽 — 글이 그림 왼쪽으로 흐름'],
+  ];
+  for (const [a, label, title] of ALIGNS) btn(label, title, () => alignTo(a), al === a);
   sep();
   btn('↑', '한 문단 위로', () => shift(-1));
   btn('↓', '한 문단 아래로', () => shift(1));
   sep();
-  if (onEdit) btn('설명…', '그림 주소·설명·캡션 고치기', () => onEdit(wrap));
-  btn('지우기', '그림 지우기 (⌫ · ⌘Z로 되돌리기)', remove);
+  if (onEdit) btn('설명', '그림 설명·캡션·주소 고치기', () => onEdit(wrap));
+  btn('삭제', '그림 지우기 (⌫ · ⌘Z로 되돌리기)', remove);
   wrap.appendChild(bar);
 
   // 크기 손잡이 (아래 두 모서리)
   const badge = document.createElement('span');
   badge.className = 'gb-img-size';
   wrap.appendChild(badge);
-  for (const corner of ['sw', 'se'] as const) {
+  for (const corner of ['nw', 'ne', 'sw', 'se'] as const) {
     const grip = document.createElement('span');
     grip.className = `gb-img-grip ${corner}`;
     grip.title = '끌어서 크기 바꾸기';
@@ -215,11 +228,11 @@ export function attachImageTools(view: EditorView, wrap: HTMLElement, look: ImgL
       e.preventDefault();
       e.stopPropagation();
       grip.setPointerCapture(e.pointerId);
-      const full = (wrap.parentElement as HTMLElement | null)?.clientWidth || wrap.getBoundingClientRect().width;
+      const full = (wrap.closest('.cm-content') as HTMLElement | null)?.getBoundingClientRect().width || wrap.getBoundingClientRect().width;
       const start = wrap.getBoundingClientRect().width;
       const x0 = e.clientX;
-      const sign = corner === 'sw' ? -1 : 1;
-      const center = (wrap.dataset.a ?? 'left') === 'center';
+      const sign = corner.endsWith('w') ? -1 : 1;
+      const center = wrap.dataset.a === 'center' || wrap.dataset.a === 'both';
       const pct = (ev: PointerEvent) => snapWidth(((start + (ev.clientX - x0) * sign * (center ? 2 : 1)) / full) * 100);
       wrap.classList.add('resizing', 'sized');
       const move = (ev: PointerEvent) => {
@@ -277,15 +290,15 @@ export function attachImageTools(view: EditorView, wrap: HTMLElement, look: ImgL
       const line = view.state.doc.lineAt(block.from);
       const before = y < view.documentTop + block.top + block.height / 2;
       const rel = (x - rect.left) / Math.max(1, rect.width);
-      const side: ImgAlign = rel < 0.3 ? 'left' : rel > 0.7 ? 'right' : 'center';
+      const side: ImgAlign = rel < 0.3 ? 'left' : rel > 0.7 ? 'right' : 'both';
       target = { line: line.number, before, side };
       const my = view.documentTop + (before ? block.top : block.bottom);
       const w = Math.max(40, rect.width);
-      const part = w * 0.45;
-      marker!.style.left = `${side === 'right' ? rect.left + w - part : side === 'center' ? rect.left + (w - part) / 2 : rect.left}px`;
+      const part = side === 'both' ? w * 0.4 : w * 0.45;
+      marker!.style.left = `${side === 'right' ? rect.left + w - part : side === 'both' ? rect.left + (w - part) / 2 : rect.left}px`;
       marker!.style.width = `${part}px`;
       marker!.style.top = `${my - 2}px`;
-      marker!.dataset.label = side === 'left' ? '왼쪽에 놓기' : side === 'right' ? '오른쪽에 놓기' : '가운데에 놓기';
+      marker!.dataset.label = side === 'left' ? '◧ 왼쪽에 · 글이 오른쪽을 채움' : side === 'right' ? '◨ 오른쪽에 · 글이 왼쪽을 채움' : '▣ 가운데에 · 글이 양옆을 채움';
       ghost!.style.left = `${x + 14}px`;
       ghost!.style.top = `${y + 14}px`;
     };
@@ -330,8 +343,10 @@ export function attachImageTools(view: EditorView, wrap: HTMLElement, look: ImgL
       if (ok && moving && t) {
         const r = range();
         if (r) {
+          // 옆에 두면 글이 옆을 채우도록 (100%면 절반, 양옆이면 40%)
           const o: ImgLook = { ...r.look, a: t.side };
-          if (t.side !== 'left' && (o.w ?? 100) >= 100) o.w = 50;
+          if (t.side === 'both' && (o.w ?? 100) > 60) o.w = 40;
+          else if (t.side !== 'both' && (o.w ?? 100) >= 100) o.w = 50;
           moveTo(t.line, t.before, imageMarkup(r.alt, r.url, o, r.caption));
         }
       }
