@@ -25,6 +25,8 @@ export interface EditorPrefs {
 export interface EditorHandle {
   wrap(before: string, after?: string): void;
   insert(text: string): void;
+  /** 화면 좌표(x,y) 자리의 줄 앞·뒤에 넣기 (끌어 놓은 그림). 에디터 밖이면 false */
+  insertAt(x: number, y: number, text: string): boolean;
   goto(pos: number): void;
   focus(): void;
   flush(): Promise<void>;
@@ -263,7 +265,15 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
           go: '가기',
         }),
         keymap.of([{ key: 'Enter', run: (v) => tableEnter(v) || continueList(v) }, { key: 'Tab', run: tableTab(1) }, { key: 'Shift-Tab', run: tableTab(-1) }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
-        liveMarkup((s, l, t) => statsRef.current(s, l, t), { image: (raw) => extra.current.imageSrc?.(raw) ?? null }),
+        liveMarkup((s, l, t) => statsRef.current(s, l, t), {
+          image: (raw) => extra.current.imageSrc?.(raw) ?? null,
+          // 그림 막대의 ‘설명…’ → 그림 편집 창
+          imageEdit: (el) => {
+            const v = view.current;
+            const b = v && bubbleAt(v, el);
+            if (b) bubbleRef.current(b);
+          },
+        }),
         linkClick((u) => extra.current.onOpenUrl?.(u)),
         composeUnderline,
         // 거품(링크·각주·주석·그림)을 누르면 편집 창
@@ -431,6 +441,27 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
       const sel = v.state.selection.main;
       v.dispatch({ changes: { from: sel.from, to: sel.to, insert: t }, selection: { anchor: sel.from + t.length } });
       v.focus();
+    },
+    insertAt(x, y, t) {
+      const v = view.current;
+      if (!v) return false;
+      const r = v.scrollDOM.getBoundingClientRect();
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) return false;
+      const pos = v.posAtCoords({ x, y }, false);
+      const line = v.state.doc.lineAt(pos);
+      const body = t.replace(/\n+$/, '');
+      // 빈 줄이면 그 줄에, 아니면 놓은 곳이 줄 위쪽 절반이면 그 줄 앞, 아래쪽이면 뒤에 새 줄로
+      let from = line.from;
+      let insert = body;
+      if (line.text.trim()) {
+        const top = v.lineBlockAt(line.from);
+        const before = y < v.documentTop + top.top + top.height / 2;
+        from = before ? line.from : line.to;
+        insert = before ? `${body}\n` : `\n${body}`;
+      }
+      v.dispatch({ changes: { from, to: line.text.trim() ? from : line.to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: 'input.drop' });
+      v.focus();
+      return true;
     },
     goto(pos) {
       const v = view.current;

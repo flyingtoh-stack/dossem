@@ -79,8 +79,8 @@ impl Doc {
         )
     }
 
-    /// 그림 넣기 (읽을 수 없으면 None)
-    fn picture(&mut self, path: &str, alt: &str) -> Option<String> {
+    /// 그림 넣기 (읽을 수 없으면 None). `width`는 행 폭의 %
+    fn picture(&mut self, path: &str, alt: &str, width: Option<u32>) -> Option<String> {
         let bytes = std::fs::read(path).ok()?;
         let size = imagesize::blob_size(&bytes).ok()?;
         let ext = match imagesize::image_type(&bytes).ok()? {
@@ -96,7 +96,12 @@ impl Doc {
         self.media.push((name.clone(), bytes));
         let rid = self.rel(REL_IMAGE, format!("media/{name}"), false);
         let (mut cx, mut cy) = (size.width as u64 * 9525, size.height as u64 * 9525);
-        if cx > MAX_CX {
+        // 본문에서 고른 크기(행 폭의 %)가 있으면 그 크기로
+        let max = width.map(|w| MAX_CX * w as u64 / 100);
+        if let Some(m) = max {
+            cy = cy * m / cx.max(1);
+            cx = m;
+        } else if cx > MAX_CX {
             cy = cy * MAX_CX / cx;
             cx = MAX_CX;
         }
@@ -156,10 +161,11 @@ impl Doc {
                 }
                 InlineKind::Image => {
                     let (src, cap) = split_image(extra);
+                    let (look, cap) = crate::image_look(cap);
                     let pic = if in_note {
                         None
                     } else {
-                        self.picture(&unescape_path(src), text)
+                        self.picture(&unescape_path(src), text, look.w)
                     };
                     match pic {
                         Some(p) => {
@@ -322,7 +328,11 @@ pub fn docx(sheets: &[&str], title: &str, style: &crate::ExportStyle) -> Vec<u8>
             }
             BlockKind::Paragraph => {
                 let r = d.runs(body, Look::default(), false);
-                d.para(None, "", &r)
+                // 그림만 있는 문단은 본문에서 고른 위치(왼쪽·가운데·오른쪽)로
+                let pr = image_align(body)
+                    .map(|a| format!("<w:ind w:firstLine=\"0\"/><w:jc w:val=\"{a}\"/>"))
+                    .unwrap_or_default();
+                d.para(None, &pr, &r)
             }
             BlockKind::Heading { level } => {
                 let r = d.runs(body, Look::default(), false);
@@ -473,10 +483,34 @@ fn styles_xml(s: &crate::ExportStyle) -> String {
         .replace("{HJC}", if s.center_headings { "center" } else { "left" })
 }
 
+/// 그림 하나만 있는 문단이면 그 그림의 위치 (Word 문단 정렬 값)
+fn image_align(body: &str) -> Option<&'static str> {
+    let t = body.trim();
+    let ms = parse_inline(t);
+    let [m] = ms.as_slice() else { return None };
+    if m.kind != InlineKind::Image || m.start != 0 || m.end != t.len() {
+        return None;
+    }
+    let (_, cap) = split_image(&t[m.extra?.0..m.extra?.1]);
+    match crate::image_look(cap).0.a? {
+        "center" => Some("center"),
+        "right" => Some("right"),
+        _ => Some("left"),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn image_paragraph_align() {
+        assert_eq!(image_align("![](a.png \"w=50 a=center\")"), Some("center"));
+        assert_eq!(image_align("![](a.png \"a=right 캡션\")"), Some("right"));
+        assert_eq!(image_align("![](a.png)"), None);
+        assert_eq!(image_align("글 ![](a.png \"a=center\")"), None);
+    }
 
     fn part(bytes: &[u8], name: &str) -> String {
         let mut z = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();

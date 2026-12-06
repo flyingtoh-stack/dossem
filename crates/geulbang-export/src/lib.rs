@@ -175,6 +175,44 @@ pub(crate) fn split_image(extra: &str) -> (&str, Option<&str>) {
     (extra, None)
 }
 
+/// 본문에서 고른 그림 모양 — 설명 자리 맨 앞의 `w=50 a=center` 낱말 (크기 %·위치)
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct ImgLook {
+    pub w: Option<u32>,
+    pub a: Option<&'static str>,
+}
+
+/// 설명에서 모양 낱말을 떼어 낸다 → (모양, 남은 설명)
+pub(crate) fn image_look(cap: Option<&str>) -> (ImgLook, Option<&str>) {
+    let mut look = ImgLook::default();
+    let Some(c) = cap else { return (look, None) };
+    let mut rest = c.trim_start();
+    loop {
+        let (word, after) = match rest.find(' ') {
+            Some(i) => (&rest[..i], rest[i + 1..].trim_start()),
+            None => (rest, ""),
+        };
+        if let Some(n) = word.strip_prefix("w=").and_then(|v| v.parse::<u32>().ok()) {
+            look.w = Some(n.clamp(10, 100));
+            rest = after;
+            continue;
+        }
+        let a = match word.strip_prefix("a=") {
+            Some("left") => Some("left"),
+            Some("center") => Some("center"),
+            Some("right") => Some("right"),
+            _ => None,
+        };
+        if a.is_some() {
+            look.a = a;
+            rest = after;
+            continue;
+        }
+        break;
+    }
+    (look, if rest.is_empty() { None } else { Some(rest) })
+}
+
 // ---------- 일반 텍스트·Markdown ----------
 
 /// 한 줄의 글자 마크업을 바꾼다. `md`=true면 Markdown 표준 기호로, false면 글만.
@@ -373,13 +411,25 @@ fn inline_html(line: &str, notes: &mut Vec<String>) -> String {
             )),
             InlineKind::Image => {
                 let (src, cap) = split_image(extra.unwrap_or(""));
-                let img = format!("<img src=\"{}\" alt=\"{}\">", esc(src), esc(text));
-                match cap {
-                    Some(c) => out.push_str(&format!(
-                        "<figure>{img}<figcaption>{}</figcaption></figure>",
+                let (look, cap) = image_look(cap);
+                let size = look
+                    .w
+                    .map(|w| format!(" style=\"width:{w}%\""))
+                    .unwrap_or_default();
+                let img = format!("<img src=\"{}\" alt=\"{}\"{size}>", esc(src), esc(text));
+                let align = look
+                    .a
+                    .map(|a| format!(" style=\"text-align:{a}\""))
+                    .unwrap_or_default();
+                match (cap, look.a) {
+                    (Some(c), _) => out.push_str(&format!(
+                        "<figure{align}>{img}<figcaption>{}</figcaption></figure>",
                         esc(c)
                     )),
-                    None => out.push_str(&img),
+                    (None, Some(a)) => out.push_str(&format!(
+                        "<span class=\"img-line\" style=\"display:block;text-indent:0;text-align:{a}\">{img}</span>"
+                    )),
+                    (None, None) => out.push_str(&img),
                 }
             }
             InlineKind::Footnote => {
@@ -616,6 +666,25 @@ mod tests {
         assert!(h.contains("<p>가나라</p>"), "{h}");
         let m = export(&["가{++나++}{--다--}라"], Format::Markdown, &opt());
         assert!(m.contains("가나라"), "{m}");
+    }
+
+    #[test]
+    fn image_size_and_align() {
+        let h = to_html("![고양이](a.png \"w=50 a=center\")");
+        assert!(h.contains("style=\"width:50%\""), "{h}");
+        assert!(h.contains("text-align:center"), "{h}");
+        let h = to_html("![고양이](a.png \"w=30 a=right 우리 집 고양이\")");
+        assert!(h.contains("<figcaption>우리 집 고양이</figcaption>"), "{h}");
+        assert!(h.contains("<figure style=\"text-align:right\">"), "{h}");
+        // 설명만 있으면 그대로
+        let h = to_html("![고양이](a.png \"우리 집\")");
+        assert!(
+            h.contains(
+                "<figure><img src=\"a.png\" alt=\"고양이\"><figcaption>우리 집</figcaption>"
+            ),
+            "{h}"
+        );
+        assert_eq!(image_look(Some("w=500")).0.w, Some(100));
     }
 
     #[test]
