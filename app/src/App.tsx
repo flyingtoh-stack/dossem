@@ -113,6 +113,8 @@ interface Prefs extends EditorPrefs {
   /** 그림 미리보기 높이(줄 수, 0이면 제한 없음)·흑백 */
   imgLines?: number;
   imgGray?: boolean;
+  /** 반투명 사이드바 (맥) */
+  vibrant?: boolean;
 }
 const DEFAULT_PREFS: Prefs = {
   highlight: "off",
@@ -478,6 +480,7 @@ export function App() {
       dark === null ? prefs.theme : dark ? "dark" : "light";
     document.documentElement.style.setProperty("--img-max", prefs.imgLines ? `calc(${prefs.imgLines} * var(--font-size) * var(--line-height, 1.85))` : "none");
     document.documentElement.classList.toggle("img-gray", !!prefs.imgGray);
+    document.documentElement.classList.toggle("vibrant", !!prefs.vibrant && inTauri);
     document.documentElement.style.setProperty(
       "--font-size",
       `${prefs.fontSize}px`,
@@ -1727,6 +1730,20 @@ export function App() {
     return () => off?.();
   }, []);
   const tb = (id: string) => !(prefs.hiddenTools ?? []).includes(id);
+
+  /** 반투명 사이드바: 맥 창 효과(사이드바 재질) 켜고 끄기 */
+  useEffect(() => {
+    if (!inTauri) return;
+    void import("@tauri-apps/api/window").then(async ({ getCurrentWindow, Effect, EffectState }) => {
+      const w = getCurrentWindow();
+      try {
+        if (prefs.vibrant) await w.setEffects({ effects: [Effect.Sidebar], state: EffectState.FollowsWindowActiveState });
+        else await w.clearEffects();
+      } catch {
+        /* 맥이 아니거나 지원 안 함 — 그대로 */
+      }
+    });
+  }, [prefs.vibrant]);
 
   /** 손쉬운 사용: 아이콘만 있는 단추에 이름(aria-label)을 붙여 VoiceOver가 읽게 */
   useEffect(() => {
@@ -3811,6 +3828,9 @@ export function App() {
             <h3>에디터 보기</h3>
             <label>
               <input type="checkbox" checked={!!prefs.paraNumbers} onChange={(e) => setPrefs({ ...prefs, paraNumbers: e.target.checked })} /> 문단 번호 (왼쪽 여백)
+            </label>
+            <label>
+              <input type="checkbox" checked={!!prefs.vibrant} onChange={(e) => setPrefs({ ...prefs, vibrant: e.target.checked })} /> 반투명 사이드바 (뒤 바탕화면이 비침 · 맥)
             </label>
             <label>
               <input type="checkbox" checked={!!prefs.editorLight} onChange={(e) => setPrefs({ ...prefs, editorLight: e.target.checked })} /> 어두운 테마에서도 에디터는 밝게

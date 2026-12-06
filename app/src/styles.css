@@ -768,3 +768,10 @@ button:focus-visible, a:focus-visible, select:focus-visible, [role="button"]:foc
 .ex-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .ex-foot .grow { flex: 1; }
 @media (max-width: 760px) { .ex-body { grid-template-columns: 1fr; } }
+
+/* 반투명 사이드바: 창 바탕은 맥 재질에 맡기고 사이드바만 비치게. 나머지 칸은 늘 불투명 */
+html.vibrant, html.vibrant body, html.vibrant #root, html.vibrant .app { background: transparent !important; }
+html.vibrant .lib { background: color-mix(in srgb, var(--lib) 40%, transparent) !important; }
+html.vibrant .list { background: var(--list) !important; }
+html.vibrant .edit { background: var(--bg); }
+html.vibrant .dash { background: var(--list) !important; }

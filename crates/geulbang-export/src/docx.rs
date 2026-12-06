@@ -116,7 +116,9 @@ impl Doc {
             let extra = m.extra.map(|(a, b)| &line[a..b]).unwrap_or("");
             match m.kind {
                 InlineKind::Delete | InlineKind::Comment => {}
-                InlineKind::Raw | InlineKind::Math => out.push_str(&Self::run(text, l)),
+                InlineKind::Raw => out.push_str(&Self::run(text, l)),
+                // 수식은 Word 수식(OMML)으로
+                InlineKind::Math => out.push_str(&crate::omml::omath(text)),
                 InlineKind::Strong => {
                     let r = self.runs(text, Look { b: true, ..l }, in_note);
                     out.push_str(&r)
@@ -264,6 +266,39 @@ pub fn docx(sheets: &[&str], title: &str, style: &crate::ExportStyle) -> Vec<u8>
             | BlockKind::CodeFence { .. }
             | BlockKind::CodeFenceEnd
             | BlockKind::Toc => {}
+            // $$ … $$ 수식 덩어리 (한 줄 또는 여러 줄) → 가운데 Word 수식
+            BlockKind::Paragraph
+                if body.trim().starts_with("$$") && {
+                    let t = body.trim();
+                    (t.len() > 4 && t.ends_with("$$")) || t == "$$"
+                } =>
+            {
+                let t = body.trim();
+                let tex = if t.len() > 4 && t.ends_with("$$") {
+                    Some(t[2..t.len() - 2].to_string())
+                } else {
+                    blocks[idx + 1..]
+                        .iter()
+                        .position(|x| src[x.start..x.end].trim() == "$$")
+                        .map(|k| {
+                            next = idx + 1 + k + 1;
+                            src[blocks[idx + 1].start
+                                ..blocks[idx + k].end.max(blocks[idx + 1].start)]
+                                .to_string()
+                        })
+                };
+                match tex {
+                    Some(tex) => d.para(
+                        None,
+                        "<w:jc w:val=\"center\"/>",
+                        &crate::omml::omath_para(tex.trim()),
+                    ),
+                    None => {
+                        let r = d.runs(body, Look::default(), false);
+                        d.para(None, "", &r)
+                    }
+                }
+            }
             BlockKind::Paragraph => {
                 let r = d.runs(body, Look::default(), false);
                 d.para(None, "", &r)
@@ -372,7 +407,7 @@ fn pack(d: Doc, title: &str, style: &crate::ExportStyle) -> Vec<u8> {
     put("word/_rels/document.xml.rels", rels.as_bytes());
     put(
         "word/document.xml",
-        format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><w:body>{}<w:sectPr>{refs}<w:pgSz w:w=\"{}\" w:h=\"{}\"/><w:pgMar w:top=\"{margin}\" w:right=\"{margin}\" w:bottom=\"{margin}\" w:left=\"{inner}\" w:header=\"851\" w:footer=\"992\" w:gutter=\"0\"/><w:titlePg w:val=\"0\"/></w:sectPr></w:body></w:document>", d.body, tw(pw), tw(ph)).as_bytes(),
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\" xmlns:m=\"{M}\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><w:body>{}<w:sectPr>{refs}<w:pgSz w:w=\"{}\" w:h=\"{}\"/><w:pgMar w:top=\"{margin}\" w:right=\"{margin}\" w:bottom=\"{margin}\" w:left=\"{inner}\" w:header=\"851\" w:footer=\"992\" w:gutter=\"0\"/><w:titlePg w:val=\"0\"/></w:sectPr></w:body></w:document>", d.body, tw(pw), tw(ph), M = crate::omml::ns()).as_bytes(),
     );
     let mut notes = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:footnotes xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>");
     for (i, n) in d.notes.iter().enumerate() {
@@ -472,6 +507,26 @@ pub(crate) mod tests {
     }
 
     /// 1×1 PNG
+    #[test]
+    fn math_becomes_word_equations() {
+        let d = docx(
+            &["넓이는 $\\frac{a}{2}$ 이다.\n\n$$\n\\int_0^1 x^2\\,dx\n$$\n\n끝"],
+            "수식",
+            &crate::default_style(),
+        );
+        let mut z = zip::ZipArchive::new(Cursor::new(&d[..])).unwrap();
+        let mut x = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut x)
+            .unwrap();
+        assert!(
+            x.contains("xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"")
+        );
+        assert!(x.contains("<m:oMath><m:f>"), "글 속 수식");
+        assert!(x.contains("<m:oMathPara><m:oMath><m:nary>"), "수식 덩어리");
+        assert!(!x.contains("$$"));
+        std::fs::write(std::env::temp_dir().join("gb-math-test.docx"), &d).unwrap();
+    }
+
     pub(crate) fn tempfile_png() -> std::path::PathBuf {
         // 시험이 함께 돌아도 서로 지우지 않게 부를 때마다 다른 이름
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
