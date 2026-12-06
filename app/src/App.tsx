@@ -15,6 +15,7 @@ import {
   ThemeSettings,
   ToolbarSettings,
   THEMES,
+  BackupDialog,
   applyTheme,
   type ThemeColors,
 } from "./Manage";
@@ -201,6 +202,7 @@ export function App() {
   /** 키워드 관리자 · 도움말(단축키만) 창 */
   const [kwOpen, setKwOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState<null | "all" | "keys">(null);
+  const [bkOpen, setBkOpen] = useState(false);
   const [aiKey, setAiKey] = useState<boolean | null>(null);
   useEffect(() => {
     void api
@@ -1241,6 +1243,13 @@ export function App() {
         /\.(png|jpe?g|gif|webp|svg|heic|bmp)$/i.test(p),
       );
       const texts = paths.filter((p) => isTextFile(p));
+      const docs = paths.filter((p) => /\.(docx|rtf|html?)$/i.test(p));
+      const projects = paths.filter((p) => /\.gbproject$/i.test(p));
+      if (projects.length) {
+        for (const f of projects) await importProjectFile(f);
+        return;
+      }
+      if (docs.length) return void (await importDocs(docs));
       if (imgs.length && current) {
         let ins = "";
         for (const f of imgs)
@@ -1507,6 +1516,80 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey, true);
   });
 
+  /** 가져오기·내보내기 (파일·폴더·프로젝트) */
+  const importDocs = async (files?: string[]) => {
+    let list = files;
+    if (!list) {
+      const { open: pickFiles } = await import("@tauri-apps/plugin-dialog");
+      const r = await pickFiles({ multiple: true, filters: [{ name: "글 파일", extensions: ["docx", "rtf", "html", "htm", "md", "markdown", "txt"] }] });
+      list = !r ? [] : Array.isArray(r) ? r : [r];
+    }
+    if (!list.length) return;
+    try {
+      for (const f of list) await api.importToInbox(f);
+      await reloadTree();
+      pick({ kind: "group", path: tree?.inbox ?? "", name: "문서함" });
+      say(`${list.length}개를 문서함으로 가져왔습니다`);
+    } catch (e) {
+      say(`가져오지 못했습니다: ${e}`);
+    }
+  };
+  const openProjectAt = async (dir: string, msg: string) => {
+    const t = await reloadTree();
+    const p = t.projects.find((x) => x.path === dir);
+    if (p) {
+      setProject(p);
+      pick({ kind: "group", path: p.main, name: p.name, deep: true });
+    }
+    say(msg);
+  };
+  const importFolder = async () => {
+    const { open: pickDir } = await import("@tauri-apps/plugin-dialog");
+    const d = await pickDir({ directory: true });
+    if (typeof d !== "string") return;
+    try {
+      await openProjectAt(await api.importFolderProject(d), "폴더를 프로젝트로 가져왔습니다 (하위 폴더 → 그룹)");
+    } catch (e) {
+      say(String(e));
+    }
+  };
+  const importProjectFile = async (file?: string) => {
+    let f = file;
+    if (!f) {
+      const { open: pickFiles } = await import("@tauri-apps/plugin-dialog");
+      const r = await pickFiles({ filters: [{ name: "글방 프로젝트", extensions: ["gbproject"] }] });
+      if (typeof r !== "string") return;
+      f = r;
+    }
+    try {
+      await openProjectAt(await api.importProject(f), "프로젝트를 가져왔습니다");
+    } catch (e) {
+      say(String(e));
+    }
+  };
+  const exportProjectFile = async () => {
+    if (!project) return say("프로젝트를 먼저 여세요");
+    await editor.current?.flush();
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const dest = await save({ defaultPath: `${project.name}.gbproject`, filters: [{ name: "글방 프로젝트", extensions: ["gbproject"] }] });
+    if (!dest) return;
+    try {
+      await api.exportProject(project.path, dest);
+      say("프로젝트를 파일로 내보냈습니다 — 다른 맥의 글방에서 ‘프로젝트 파일 가져오기’로 엽니다");
+    } catch (e) {
+      say(String(e));
+    }
+  };
+  const groupToProject = async (path: string) => {
+    if (!(await confirmAsk("이 그룹을 프로젝트로 만들까요? 안의 시트·하위 그룹이 프로젝트 본문으로 옮겨집니다."))) return;
+    try {
+      await flushAll();
+      await openProjectAt(await api.groupToProject(path), "프로젝트로 만들었습니다");
+    } catch (e) {
+      say(String(e));
+    }
+  };
+
   /** 메뉴·단축키가 하는 일 (같은 일이 0.3초 안에 두 번 오면 한 번만 — 맥 메뉴와 단축키가 함께 올 수 있음) */
   const lastAct = useRef({ id: "", t: 0 });
   const act = (id: string) => {
@@ -1580,6 +1663,11 @@ export function App() {
         return setHelpOpen("all");
       case "shortcuts":
         return setHelpOpen("keys");
+      case "importFiles": return void importDocs();
+      case "importFolder": return void importFolder();
+      case "importProject": return void importProjectFile();
+      case "exportProject": return void exportProjectFile();
+      case "restoreBackup": return setBkOpen(true);
       case "trash":
         return void deleteSheets(
           picked.length ? picked : current ? [current.path] : [],
@@ -2003,6 +2091,11 @@ export function App() {
                         onClick={() => (setProjPop(null), setExportOpen(true))}
                       >
                         내보내기…
+                      </button>
+                      <button
+                        onClick={() => (setProjPop(null), void exportProjectFile())}
+                      >
+                        프로젝트 파일로 내보내기…
                       </button>
                       <button
                         onClick={() =>
@@ -3584,6 +3677,15 @@ export function App() {
                 백업 폴더
               </button>
             </div>
+            <div className="row-btns left">
+              <button onClick={() => (setSettings(false), setBkOpen(true))}>백업 되살리기…</button>
+            </div>
+            <h3>가져오기 · 옮기기</h3>
+            <div className="row-btns left">
+              <button onClick={() => (setSettings(false), void importDocs())}>문서 가져오기 (Word·RTF·HTML)…</button>
+              <button onClick={() => (setSettings(false), void importFolder())}>폴더 → 프로젝트…</button>
+              <button onClick={() => (setSettings(false), void importProjectFile())}>프로젝트 파일…</button>
+            </div>
             <h3>버전</h3>
             <div className="update-row">
               <span>글방 v2 {version}</span>
@@ -3862,6 +3964,11 @@ export function App() {
             <button onClick={() => (setGctx(null), newGroup(gctx.node.path))}>
               새 하위 그룹…
             </button>
+            {tree && gctx.node.path.startsWith(tree.notes) && (
+              <button onClick={() => (setGctx(null), void groupToProject(gctx.node.path))}>
+                프로젝트로 만들기
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -3870,6 +3977,13 @@ export function App() {
         <KeywordManager
           onClose={() => setKwOpen(false)}
           onChanged={() => void reloadRows()}
+          say={say}
+        />
+      )}
+      {bkOpen && (
+        <BackupDialog
+          onClose={() => setBkOpen(false)}
+          onTaken={() => (void reloadRows(), void reloadTree())}
           say={say}
         />
       )}

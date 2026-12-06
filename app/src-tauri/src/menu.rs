@@ -47,6 +47,21 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .separator()
         .item(&it("export", "내보내기…", Some("Shift+CmdOrCtrl+E"))?)
         .separator()
+        .item(&it("importFiles", "Word·RTF·HTML 가져오기…", None)?)
+        .item(&it("importFolder", "폴더를 프로젝트로 가져오기…", None)?)
+        .item(&it(
+            "importProject",
+            "프로젝트 파일(.gbproject) 가져오기…",
+            None,
+        )?)
+        .item(&it(
+            "exportProject",
+            "이 프로젝트를 파일로 내보내기…",
+            None,
+        )?)
+        .separator()
+        .item(&it("restoreBackup", "백업 되살리기…", None)?)
+        .separator()
         .item(&it("trash", "휴지통으로", None)?)
         .close_window_with_text("창 닫기")
         .build()?;

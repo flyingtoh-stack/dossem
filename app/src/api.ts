@@ -194,6 +194,16 @@ export interface Api {
   moveSheet(path: string, group: string): Promise<string>;
   /** 쓰기 도구: 연결 열쇠(키체인) */
   aiHasKey(): Promise<boolean>;
+  /** 옮기기: 폴더·그룹 → 프로젝트, 프로젝트 파일 주고받기 */
+  importFolderProject(folder: string): Promise<string>;
+  groupToProject(group: string): Promise<string>;
+  exportProject(project: string, dest: string): Promise<void>;
+  importProject(file: string): Promise<string>;
+  /** 백업 되살리기 */
+  backupList(): Promise<{ ts: number; size: number }[]>;
+  backupSheets(ts: number): Promise<{ path: string; title: string; preview: string; modified: string; place: string }[]>;
+  backupTake(paths: string[]): Promise<number>;
+  backupFolder(ts: number): Promise<string>;
   /** 키워드 관리자 */
   allKeywords(): Promise<{ name: string; count: number }[]>;
   renameKeyword(from: string, to: string): Promise<number>;
@@ -411,6 +421,14 @@ const tauriApi: Api = {
   moveSheet: (path, group) => invoke("move_sheet", { path, group }),
   aiHasKey: () => invoke("ai_has_key"),
   allKeywords: () => invoke("all_keywords"),
+  importFolderProject: (folder) => invoke("import_folder_project", { folder }),
+  groupToProject: (group) => invoke("group_to_project", { group }),
+  exportProject: (project, dest) => invoke("export_project", { project, dest }),
+  importProject: (file) => invoke("import_project", { file }),
+  backupList: () => invoke("backup_list"),
+  backupSheets: (ts) => invoke("backup_sheets", { ts }),
+  backupTake: (paths) => invoke("backup_take", { paths }),
+  backupFolder: (ts) => invoke("backup_folder", { ts }),
   renameKeyword: (from, to) => invoke("rename_keyword", { from, to }),
   deleteKeyword: (name) => invoke("delete_keyword", { name }),
   aiSetKey: (key) => invoke("ai_set_key", { key }),
@@ -776,6 +794,18 @@ function memoryApi(): Api {
       return p;
     },
     aiHasKey: async () => false,
+    importFolderProject: async () => {
+      throw new Error("미리보기에서는 폴더를 가져올 수 없습니다");
+    },
+    groupToProject: async (g) => g,
+    exportProject: async () => {},
+    importProject: async () => {
+      throw new Error("미리보기에서는 가져올 수 없습니다");
+    },
+    backupList: async () => [],
+    backupSheets: async () => [],
+    backupTake: async () => 0,
+    backupFolder: async () => "",
     allKeywords: async () => {
       const m = new Map<string, number>();
       for (const s of sheets.values()) if (s.group !== tree.trash) for (const k of s.keywords) m.set(k, (m.get(k) ?? 0) + 1);

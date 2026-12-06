@@ -2,6 +2,7 @@
 
 pub mod ai;
 pub mod arrange;
+pub mod convert;
 pub mod external;
 pub mod extras;
 pub mod filters;
@@ -11,6 +12,7 @@ pub mod menu;
 pub mod ops;
 pub mod publish;
 pub mod styles;
+pub mod transfer;
 pub mod updater;
 
 use ops::{AppState, Found, LibraryTree, SheetDoc, SheetRow, TreeNode, R};
@@ -464,6 +466,38 @@ async fn verify_account(app: tauri::AppHandle, id: String) -> R<String> {
     .map_err(|x| x.to_string())?
 }
 #[tauri::command]
+fn import_folder_project(st: State<AppState>, folder: String) -> R<String> {
+    st.import_folder_project(&folder)
+}
+#[tauri::command]
+fn group_to_project(st: State<AppState>, group: String) -> R<String> {
+    st.group_to_project(&group)
+}
+#[tauri::command]
+fn export_project(st: State<AppState>, project: String, dest: String) -> R<()> {
+    st.export_project(&project, &dest)
+}
+#[tauri::command]
+fn import_project(st: State<AppState>, file: String) -> R<String> {
+    st.import_project(&file)
+}
+#[tauri::command]
+fn backup_list(st: State<AppState>) -> R<Vec<transfer::BackupItem>> {
+    st.backup_list()
+}
+#[tauri::command]
+fn backup_sheets(st: State<AppState>, ts: i64) -> R<Vec<transfer::BackupSheet>> {
+    st.backup_sheets(ts)
+}
+#[tauri::command]
+fn backup_take(st: State<AppState>, paths: Vec<String>) -> R<usize> {
+    st.backup_take(&paths)
+}
+#[tauri::command]
+fn backup_folder(st: State<AppState>, ts: i64) -> R<String> {
+    st.backup_folder(ts)
+}
+#[tauri::command]
 fn all_keywords(st: State<AppState>) -> R<Vec<keywords::KeywordUse>> {
     st.all_keywords()
 }
@@ -636,6 +670,14 @@ pub fn run() {
             open_previous_versions,
             publish_accounts,
             all_keywords,
+            import_folder_project,
+            group_to_project,
+            export_project,
+            import_project,
+            backup_list,
+            backup_sheets,
+            backup_take,
+            backup_folder,
             rename_keyword,
             delete_keyword,
             ai_has_key,
