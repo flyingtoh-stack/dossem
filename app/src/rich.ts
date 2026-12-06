@@ -82,8 +82,9 @@ export const mathView = StateField.define<DecorationSet>({
 export function renderMathIn(root: HTMLElement) {
   root.querySelectorAll<HTMLElement>('.math').forEach((el) => {
     const t = el.textContent ?? '';
-    const m = /^\\\(([\s\S]*)\\\)$/.exec(t);
-    el.innerHTML = renderMath(m ? m[1] : t, false);
+    const display = el.classList.contains('display');
+    const m = display ? /^\\\[([\s\S]*)\\\]$/.exec(t) : /^\\\(([\s\S]*)\\\)$/.exec(t);
+    el.innerHTML = renderMath(m ? m[1] : t, display);
   });
   root.querySelectorAll<HTMLElement>('p').forEach((p) => {
     const t = (p.textContent ?? '').trim();
@@ -207,4 +208,23 @@ export function htmlToMarkdown(html: string, marks: MarkSet = DEFAULT_MARKS): st
 /** 붙여 넣을 HTML이 글자 꾸밈·구조를 담고 있는지 (그냥 글이면 바꾸지 않음) */
 export function htmlHasFormatting(html: string): boolean {
   return /<(b|strong|i|em|h[1-6]|ul|ol|li|a\s|table|blockquote|pre|code|mark|del|s|strike|img)\b/i.test(html);
+}
+
+/** 내보낸 HTML 속 코드(<pre><code class="language-…">)에 색 — 미리보기·PDF용 */
+export function highlightCodeIn(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>('pre code[class*="language-"]').forEach((el) => {
+    const lang = /language-([\w+#-]+)/.exec(el.className)?.[1]?.toLowerCase() ?? '';
+    const parser = LANGS[lang];
+    if (!parser) return;
+    const code = el.textContent ?? '';
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    let out = '';
+    let pos = 0;
+    highlightTree(parser.parse(code), classHighlighter, (a, z, cls) => {
+      if (a < pos) return;
+      out += esc(code.slice(pos, a)) + `<span class="${cls}">${esc(code.slice(a, z))}</span>`;
+      pos = z;
+    });
+    el.innerHTML = out + esc(code.slice(pos));
+  });
 }

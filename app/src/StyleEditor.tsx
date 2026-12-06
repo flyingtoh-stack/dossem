@@ -69,6 +69,27 @@ export function StyleEditor({ value, onSaved, onDeleted, onClose, say }: Props) 
               <span>제목 가운데</span>
               <input type="checkbox" checked={s.centerHeadings} onChange={(e) => setS({ ...s, centerHeadings: e.target.checked })} />
             </label>
+            <label className="se-row">
+              <span>용지</span>
+              <select value={s.paper ?? 'A4'} onChange={(e) => setS({ ...s, paper: e.target.value })}>
+                <option value="A4">A4</option>
+                <option value="A5">A5 (작은 책)</option>
+                <option value="B5">B5</option>
+                <option value="letter">레터</option>
+              </select>
+            </label>
+            <label className="se-row">
+              <span>머리글</span>
+              <input value={s.header ?? ''} placeholder="{제목} · {저자} (비우면 없음)" onChange={(e) => setS({ ...s, header: e.target.value })} />
+            </label>
+            <label className="se-row">
+              <span>쪽 번호</span>
+              <input type="checkbox" checked={!!s.pageNumbers} onChange={(e) => setS({ ...s, pageNumbers: e.target.checked })} />
+            </label>
+            <label className="se-row">
+              <span>양면 인쇄 (안쪽 여백 넓게)</span>
+              <input type="checkbox" checked={!!s.mirror} onChange={(e) => setS({ ...s, mirror: e.target.checked })} />
+            </label>
             {value.builtin && <p className="hint small">기본 스타일은 그대로 두고, 고친 것은 ‘내 스타일’로 따로 저장합니다.</p>}
           </div>
           <div className="se-paper">

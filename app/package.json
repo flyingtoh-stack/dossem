@@ -1,7 +1,7 @@
 {
   "name": "geulbang-v2",
   "private": true,
-  "version": "0.14.0",
+  "version": "0.15.0",
   "type": "module",
   "scripts": {
     "wasm": "bash scripts/build-wasm.sh",
@@ -29,6 +29,7 @@
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "katex": "^0.16.47",
+    "pagedjs": "^0.4.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "turndown": "^7.2.5"

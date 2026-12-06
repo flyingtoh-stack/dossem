@@ -18,6 +18,7 @@ import {
   applyTheme,
   type ThemeColors,
 } from "./Manage";
+import { ExportPreview } from "./ExportPreview";
 import { WritingTools, ProofPanel, AiKeySettings } from "./Writing";
 import { beginDrag, dragJustEnded, type DropResult } from "./drag";
 import {
@@ -1266,7 +1267,7 @@ export function App() {
   }, []);
 
   const doExport = async (
-    format: "md" | "txt" | "html" | "pdf" | "docx" | "epub",
+    format: "md" | "txt" | "html" | "pdf" | "docx" | "epub" | "rtf" | "textpack",
     scope: "sheet" | "group",
   ) => {
     await editor.current?.flush();
@@ -1285,10 +1286,12 @@ export function App() {
         await api.printHtml(
           await api.exportSheets(paths, "fragment", title, styleId),
           styleId,
+          title,
+          author,
         );
         return;
       }
-      if (format === "docx" || format === "epub") {
+      if (format === "docx" || format === "epub" || format === "rtf" || format === "textpack") {
         if (await api.exportFile(paths, format, title, styleId, author))
           say("내보냈습니다");
       } else {
@@ -3636,6 +3639,15 @@ export function App() {
           >
             <h2>내보내기</h2>
             <p className="hint">코멘트·지울 표시·추가자료는 빠집니다.</p>
+            <ExportPreview
+              styleId={styleId}
+              author={author}
+              target={() => {
+                const paths = current ? [current.path] : rows.slice(0, 3).map((r) => r.path);
+                const title = current ? (rows.find((r) => r.path === current.path)?.title ?? "글") : (place?.name ?? "글");
+                return { paths, title };
+              }}
+            />
             <div className="export-row">
               <b>스타일</b>
               <select
@@ -3666,7 +3678,7 @@ export function App() {
                     ? "이 시트"
                     : `‘${place?.name ?? ""}’ 전체`}
                 </b>
-                {(["pdf", "docx", "epub", "html", "md", "txt"] as const).map(
+                {(["pdf", "docx", "epub", "rtf", "html", "md", "textpack", "txt"] as const).map(
                   (f) => (
                     <button
                       key={f}
@@ -3682,6 +3694,8 @@ export function App() {
                             pdf: "PDF",
                             docx: "Word",
                             epub: "ePub",
+                            rtf: "RTF",
+                            textpack: "TextBundle",
                             html: "HTML",
                             md: "Markdown",
                             txt: "텍스트",

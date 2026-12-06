@@ -315,13 +315,52 @@ fn pack(d: Doc, title: &str, style: &crate::ExportStyle) -> Vec<u8> {
         zip.start_file(name, opt).expect("zip");
         zip.write_all(data).expect("zip");
     };
-    put("[Content_Types].xml", CONTENT_TYPES.as_bytes());
     put("_rels/.rels", ROOT_RELS.as_bytes());
     put(
         "docProps/core.xml",
         format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title><dc:language>ko-KR</dc:language></cp:coreProperties>", x(title)).as_bytes(),
     );
-    let mut rels = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes\" Target=\"footnotes.xml\"/>");
+    let mut rels = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes\" Target=\"footnotes.xml\"/><Relationship Id=\"rIdSet\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings\" Target=\"settings.xml\"/>");
+    // 머리글·쪽 번호
+    let header = style.header.replace("{제목}", title).replace("{저자}", "");
+    let header = header.trim();
+    let mut refs = String::new();
+    let mut types = String::new();
+    let hf = |tag: &str, inner: &str| {
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:{tag} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>{inner}</w:p></w:{tag}>")
+    };
+    let small = "<w:rPr><w:sz w:val=\"17\"/><w:color w:val=\"888888\"/></w:rPr>";
+    if !header.is_empty() {
+        rels.push_str("<Relationship Id=\"rIdHdr\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header1.xml\"/>");
+        refs.push_str("<w:headerReference w:type=\"default\" r:id=\"rIdHdr\"/>");
+        types.push_str("<Override PartName=\"/word/header1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>");
+        put(
+            "word/header1.xml",
+            hf(
+                "hdr",
+                &format!(
+                    "<w:r>{small}<w:t xml:space=\"preserve\">{}</w:t></w:r>",
+                    x(header)
+                ),
+            )
+            .as_bytes(),
+        );
+    }
+    if style.page_numbers {
+        rels.push_str("<Relationship Id=\"rIdFtr\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>");
+        refs.push_str("<w:footerReference w:type=\"default\" r:id=\"rIdFtr\"/>");
+        types.push_str("<Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>");
+        put("word/footer1.xml", hf("ftr", &format!("<w:r>{small}<w:fldChar w:fldCharType=\"begin\"/></w:r><w:r>{small}<w:instrText xml:space=\"preserve\"> PAGE </w:instrText></w:r><w:r>{small}<w:fldChar w:fldCharType=\"separate\"/></w:r><w:r>{small}<w:t>1</w:t></w:r><w:r>{small}<w:fldChar w:fldCharType=\"end\"/></w:r>")).as_bytes());
+    }
+    put("[Content_Types].xml", CONTENT_TYPES.replace("</Types>", &format!("{types}<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/></Types>")).as_bytes());
+    put("word/settings.xml", format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:settings xmlns:w=\"{W_NS}\">{}<w:defaultTabStop w:val=\"720\"/></w:settings>", if style.mirror { "<w:mirrorMargins/>" } else { "" }).as_bytes());
+    let (pw, ph) = crate::style::paper_mm(&style.paper);
+    let tw = |mm: f32| (mm * 56.7).round() as u32;
+    let inner = if style.mirror {
+        tw(style.margin as f32 + 8.0)
+    } else {
+        margin
+    };
     for (id, kind, target, ext) in &d.rels {
         rels.push_str(&format!(
             "<Relationship Id=\"{id}\" Type=\"{kind}\" Target=\"{}\"{}/>",
@@ -333,7 +372,7 @@ fn pack(d: Doc, title: &str, style: &crate::ExportStyle) -> Vec<u8> {
     put("word/_rels/document.xml.rels", rels.as_bytes());
     put(
         "word/document.xml",
-        format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><w:body>{}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"{margin}\" w:right=\"{margin}\" w:bottom=\"{margin}\" w:left=\"{margin}\" w:header=\"851\" w:footer=\"992\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>", d.body).as_bytes(),
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><w:body>{}<w:sectPr>{refs}<w:pgSz w:w=\"{}\" w:h=\"{}\"/><w:pgMar w:top=\"{margin}\" w:right=\"{margin}\" w:bottom=\"{margin}\" w:left=\"{inner}\" w:header=\"851\" w:footer=\"992\" w:gutter=\"0\"/><w:titlePg w:val=\"0\"/></w:sectPr></w:body></w:document>", d.body, tw(pw), tw(ph)).as_bytes(),
     );
     let mut notes = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:footnotes xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>");
     for (i, n) in d.notes.iter().enumerate() {

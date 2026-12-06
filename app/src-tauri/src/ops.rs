@@ -688,6 +688,12 @@ impl AppState {
                 let id = geulbang_core::new_id();
                 geulbang_export::epub(&refs, title, author, &id, &now_rfc3339(), &style)
             }
+            "rtf" => geulbang_export::rtf(&refs, &style).into_bytes(),
+            "textpack" => geulbang_export::textpack(&geulbang_export::export(
+                &refs,
+                geulbang_export::Format::Markdown,
+                &geulbang_export::Options { title, css: None },
+            )),
             _ => return Err(format!("모르는 형식: {format}")),
         };
         geulbang_store::write_atomic(Path::new(dest), &bytes).map_err(e)

@@ -315,7 +315,6 @@ button.proj-goal:hover { color: var(--accent); }
 /* 인쇄(PDF) — 화면에는 숨기고 인쇄할 때만 글만 */
 #print-root { display: none; }
 @media print {
-  @page { size: A4; margin: 25mm 22mm; }
   #root, .toast, .errors, .overlay { display: none !important; }
   html, body { background: #fff !important; color: #111 !important; height: auto !important; overflow: visible !important; }
   #print-root { display: block; font: 11pt/1.85 'Noto Serif KR', 'AppleMyungjo', serif; color: #111; word-break: keep-all; }
@@ -652,3 +651,31 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none 
 .tool-grid label { margin: 3px 0 !important; }
 .row-btns.left { justify-content: flex-start; }
 .kw-list button.danger { margin-top: 0; padding: 2px 8px; }
+
+/* 쪽 나눈 인쇄 칸: 화면에서는 숨기고 인쇄 때만 */
+#paged-root { display: none; }
+@media print { #paged-root { display: block; } #print-root:empty { display: none; } }
+
+/* 내보내기 미리보기 (쪽 모양) */
+.export-preview .export-row button.on { border-color: var(--accent); color: var(--accent); }
+.pv-pages { height: 340px; overflow: auto; background: color-mix(in srgb, var(--text) 8%, var(--bg)); border-radius: 8px; padding: 10px; margin: 4px 0 10px; }
+.pv-pages.done .pagedjs_pages { zoom: 0.3; display: flex; flex-direction: column; align-items: center; gap: 24px; }
+.pv-pages.spread.done .pagedjs_pages { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 24px 0; }
+.pv-pages.spread.done .pagedjs_first_page { margin-left: calc(var(--pagedjs-width, 210mm)); }
+.pv-pages .pagedjs_page { background: #fff; color: #111; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); }
+.pv-pages:not(.done) { visibility: hidden; }
+/* 내보내기 줄: 이름은 왼쪽 고정, 단추는 넘치면 다음 줄로 */
+.export-row { position: relative; flex-wrap: wrap; padding-left: 118px; min-height: 32px; gap: 6px; }
+.export-row > b { position: absolute; left: 0; top: 6px; width: 110px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.export-row button { padding: 5px 10px; }
+.export-preview .pv-pages { margin-left: 0; }
+/* 쪽 미리보기·PDF 속 코드 색 (종이는 늘 흰색) */
+.pagedjs_page .tok-keyword, .pagedjs_page .tok-modifier, .pagedjs_page .tok-controlKeyword { color: #a626a4; }
+.pagedjs_page .tok-string { color: #50a14f; }
+.pagedjs_page .tok-comment { color: #a0a1a7; font-style: italic; }
+.pagedjs_page .tok-number, .pagedjs_page .tok-bool { color: #c18401; }
+.pagedjs_page .tok-propertyName { color: #4078f2; }
+.pagedjs_page .tok-definition, .pagedjs_page .tok-function { color: #0184bc; }
+.pagedjs_page .tok-typeName, .pagedjs_page .tok-className { color: #b76b01; }
+.pagedjs_page .math.display { text-align: center; margin: 0.8em 0; }
+.export-preview .export-row button.on, .export-preview .export-row button.on:hover { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
