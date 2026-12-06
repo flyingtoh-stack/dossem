@@ -327,6 +327,15 @@ function tableDecos(state: EditorState): DecorationSet {
     while (last.number < doc.lines && isRow(doc.line(last.number + 1).text)) last = doc.line(last.number + 1);
     const inside = sel.from <= last.to && sel.to >= first.from;
     if (!inside && last.number > first.number) b.add(first.from, last.to, Decoration.replace({ widget: new TableWidget(doc.sliceString(first.from, last.to), first.from), block: true }));
+    // 표 바로 아래 `: 제목` 줄 → 표 제목 (가운데·작게)
+    if (last.number < doc.lines) {
+      const cap = doc.line(last.number + 1);
+      const m = /^\s*(: |표: )\S/.exec(cap.text);
+      if (m) {
+        b.add(cap.from, cap.from, Decoration.line({ class: 'gb-tcaption' }));
+        b.add(cap.from, cap.from + m[0].length - 1, Decoration.mark({ class: 'gb-syntax' }));
+      }
+    }
     n = last.number + 1;
   }
   return b.finish();

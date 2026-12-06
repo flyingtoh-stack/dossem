@@ -49,7 +49,7 @@ pub fn export(sheets: &[&str], format: Format, opt: &Options) -> String {
     }
 }
 
-pub const DEFAULT_CSS: &str = "table{border-collapse:collapse;margin:1.2em 0;width:100%}th,td{border:1px solid #ccc;padding:.35em .6em;vertical-align:top}th{background:#f3f3f3}body{max-width:40em;margin:3em auto;padding:0 1em;font:17px/1.8 'Noto Serif KR',serif;color:#222}h1,h2,h3{line-height:1.3}blockquote{margin-left:0;padding-left:1em;border-left:3px solid #ccc;color:#555}mark{background:#fff3a0}img{max-width:100%}figure{margin:1.5em 0}figcaption{font-size:.9em;color:#666;text-align:center}hr{border:0;border-top:1px solid #ccc;margin:2em 0}pre{background:#f5f5f5;padding:1em;overflow:auto}.footnotes{font-size:.9em;border-top:1px solid #ddd;margin-top:3em}";
+pub const DEFAULT_CSS: &str = "caption{caption-side:bottom;font-size:.9em;color:#666;font-style:italic;padding-top:.4em}table{border-collapse:collapse;margin:1.2em 0;width:100%}th,td{border:1px solid #ccc;padding:.35em .6em;vertical-align:top}th{background:#f3f3f3}body{max-width:40em;margin:3em auto;padding:0 1em;font:17px/1.8 'Noto Serif KR',serif;color:#222}h1,h2,h3{line-height:1.3}blockquote{margin-left:0;padding-left:1em;border-left:3px solid #ccc;color:#555}mark{background:#fff3a0}img{max-width:100%}figure{margin:1.5em 0}figcaption{font-size:.9em;color:#666;text-align:center}hr{border:0;border-top:1px solid #ccc;margin:2em 0}pre{background:#f5f5f5;padding:1em;overflow:auto}.footnotes{font-size:.9em;border-top:1px solid #ddd;margin-top:3em}";
 
 /// 그림 경로를 절대 경로로 (`base` = 그 글이 있는 폴더). 웹 주소·절대 경로는 그대로.
 /// 여러 폴더의 글을 한 파일로 내보낼 때 그림을 찾을 수 있게 한다.
@@ -90,6 +90,16 @@ pub(crate) struct Table<'a> {
     pub aligns: Vec<Align>,
     pub head: Option<Vec<&'a str>>,
     pub rows: Vec<Vec<&'a str>>,
+    /// 표 제목: 표 바로 아래 `: 제목` 줄
+    pub caption: Option<&'a str>,
+}
+
+/// `: 제목` 줄이면 그 제목 (표 바로 아래에 올 때 표 제목)
+pub(crate) fn caption_of(line: &str) -> Option<&str> {
+    let t = line.trim();
+    let rest = t.strip_prefix(": ").or_else(|| t.strip_prefix("표: "))?;
+    let rest = rest.trim();
+    (!rest.is_empty()).then_some(rest)
 }
 
 /// `blocks[i]`부터 이어진 표 줄을 모아 표 하나로. 돌려주는 수 = 다음 블록 자리
@@ -116,7 +126,20 @@ pub(crate) fn collect_table<'a>(src: &'a str, blocks: &[Block], i: usize) -> (Ta
         .filter(|&k| blocks[k].kind == BlockKind::TableRow)
         .map(cells)
         .collect();
-    (Table { aligns, head, rows }, j)
+    let caption = blocks
+        .get(j)
+        .filter(|b| b.kind == BlockKind::Paragraph)
+        .and_then(|b| caption_of(&src[b.start..b.end]));
+    let j = if caption.is_some() { j + 1 } else { j };
+    (
+        Table {
+            aligns,
+            head,
+            rows,
+            caption,
+        },
+        j,
+    )
 }
 
 fn align_attr(a: Option<&Align>) -> &'static str {
@@ -475,6 +498,12 @@ pub(crate) fn to_html(src: &str) -> String {
                 let (tb, j) = collect_table(src, &blocks, idx);
                 next = j;
                 out.push_str("<table>\n");
+                if let Some(c) = tb.caption {
+                    out.push_str(&format!(
+                        "<caption>{}</caption>\n",
+                        inline_html(c, &mut notes)
+                    ));
+                }
                 if let Some(h) = &tb.head {
                     out.push_str("<thead><tr>");
                     for (k, c) in h.iter().enumerate() {
@@ -582,6 +611,14 @@ mod tests {
         assert!(h.contains("<thead><tr><th style=\"text-align:left\">이름</th><th style=\"text-align:right\">나이</th></tr></thead>"));
         assert!(h.contains("<td style=\"text-align:left\"><strong>가</strong></td>"));
         assert!(h.contains("</table>\n<p>끝</p>"));
+        let c = to_html("| 가 | 나 |\n|---|---|\n| 1 | 2 |\n: 표 1. **숫자** 모음\n\n끝");
+        assert!(
+            c.contains("<table>\n<caption>표 1. <strong>숫자</strong> 모음</caption>"),
+            "{c}"
+        );
+        assert!(!c.contains("<p>: "));
+        // 표에서 떨어진 `: ` 줄은 그냥 문단
+        assert!(to_html("글\n: 그냥").contains("<p>: 그냥</p>"));
         let tx = export(&[s], Format::Text, &opt());
         assert!(tx.starts_with("이름\t나이\n가\t3"));
         assert!(export(&[s], Format::Markdown, &opt()).contains("|:--|--:|"));

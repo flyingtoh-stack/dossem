@@ -775,3 +775,6 @@ html.vibrant .lib { background: color-mix(in srgb, var(--lib) 40%, transparent) 
 html.vibrant .list { background: var(--list) !important; }
 html.vibrant .edit { background: var(--bg); }
 html.vibrant .dash { background: var(--list) !important; }
+
+/* 표 제목 (표 아래 `: 제목`) */
+.editor-host .gb-tcaption { text-align: center; font-size: 0.86em; font-style: italic; color: var(--muted); }
