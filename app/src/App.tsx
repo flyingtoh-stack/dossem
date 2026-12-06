@@ -212,6 +212,25 @@ export function App() {
   const [kwOpen, setKwOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState<null | "all" | "keys">(null);
   const [bkOpen, setBkOpen] = useState(false);
+  /** 설정 창 탭 */
+  const [sTab, setSTab] = useState<"general" | "editor" | "look" | "markup" | "ai" | "backup">("editor");
+  /** 내보내기 창: 형식·범위 */
+  const [exFormat, setExFormat] = useState<"pdf" | "docx" | "epub" | "rtf" | "html" | "md" | "textpack" | "txt">(() => {
+    try {
+      const v = localStorage.getItem("gb.exFormat") ?? "";
+      return (["pdf", "docx", "epub", "rtf", "html", "md", "textpack", "txt"].includes(v) ? v : "pdf") as "pdf";
+    } catch {
+      return "pdf";
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("gb.exFormat", exFormat);
+    } catch {
+      /* 괜찮음 */
+    }
+  }, [exFormat]);
+  const [exScope, setExScope] = useState<"sheet" | "group">("sheet");
   /** ePub 표지 그림 */
   const [cover, setCover] = useState("");
   const [aiKey, setAiKey] = useState<boolean | null>(null);
@@ -232,6 +251,11 @@ export function App() {
   );
   const [settings, setSettings] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  // 내보내기 창을 열 때: 열린 시트가 없으면 그룹 전체로
+  useEffect(() => {
+    if (exportOpen) setExScope(current ? "sheet" : "group");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exportOpen]);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   /** 굵게·기울임·하이라이트·지움 표시 (설정 › 마크업) */
   const mk: MarkSet = { ...DEFAULT_MARKS, ...prefs.marks };
@@ -1661,7 +1685,7 @@ export function App() {
       case "settings":
         return setSettings((x) => !x);
       case "checkUpdate":
-        return setSettings(true);
+        return (setSTab("general"), setSettings(true));
       case "merge":
         return void mergePicked();
       case "back":
@@ -2947,7 +2971,7 @@ export function App() {
           <WritingTools
             editor={editor}
             hasKey={aiKey}
-            onSettings={() => (setAiOpen(false), setSettings(true))}
+            onSettings={() => (setAiOpen(false), setSTab("ai"), setSettings(true))}
             onClose={() => setAiOpen(false)}
             say={say}
           />
@@ -3575,8 +3599,27 @@ export function App() {
             onMouseDown={(e) => e.stopPropagation()}
             role="dialog"
             aria-label="설정"
+            data-settings="1"
           >
             <h2>설정</h2>
+            <div className="s-tabs" role="tablist">
+              {(
+                [
+                  ["general", "일반"],
+                  ["editor", "에디터"],
+                  ["look", "모양"],
+                  ["markup", "마크업"],
+                  ["ai", "쓰기 도구"],
+                  ["backup", "백업·가져오기"],
+                ] as const
+              ).map(([k, label]) => (
+                <button key={k} role="tab" aria-selected={sTab === k} className={sTab === k ? "on" : ""} onClick={() => setSTab(k)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {sTab === "editor" && (
+            <>
             <label>
               글자 크기{" "}
               <input
@@ -3730,6 +3773,10 @@ export function App() {
               />{" "}
               본문 그림 미리보기
             </label>
+            </>
+            )}
+            {sTab === "look" && (
+            <>
             <h3>테마</h3>
             <ThemeSettings
               name={prefs.themeName ?? "default"}
@@ -3757,6 +3804,10 @@ export function App() {
                 </div>
               ))}
             </div>
+            </>
+            )}
+            {sTab === "editor" && (
+            <>
             <h3>에디터 보기</h3>
             <label>
               <input type="checkbox" checked={!!prefs.paraNumbers} onChange={(e) => setPrefs({ ...prefs, paraNumbers: e.target.checked })} /> 문단 번호 (왼쪽 여백)
@@ -3778,6 +3829,10 @@ export function App() {
             <label>
               <input type="checkbox" checked={!!prefs.imgGray} onChange={(e) => setPrefs({ ...prefs, imgGray: e.target.checked })} /> 그림 미리보기 흑백
             </label>
+            </>
+            )}
+            {sTab === "general" && (
+            <>
             <h3>관리 · 도움말</h3>
             <div className="row-btns left">
               <button onClick={() => (setSettings(false), setKwOpen(true))}>
@@ -3790,6 +3845,10 @@ export function App() {
                 단축키 목록
               </button>
             </div>
+            </>
+            )}
+            {sTab === "markup" && (
+            <>
             <h3>마크업</h3>
             <div className="mk-grid">
               {(
@@ -3835,6 +3894,10 @@ export function App() {
               />{" "}
               서식 있는 글(웹·워드)을 붙여 넣으면 마크다운으로 바꾸기
             </label>
+            </>
+            )}
+            {sTab === "editor" && (
+            <>
             <h3>집중</h3>
             <label>
               <input
@@ -3891,8 +3954,16 @@ export function App() {
               />{" "}
               현재 줄 표시
             </label>
+            </>
+            )}
+            {sTab === "ai" && (
+            <>
             <h3>쓰기 도구 (Claude)</h3>
             <AiKeySettings hasKey={aiKey} onChange={setAiKey} say={say} />
+            </>
+            )}
+            {sTab === "backup" && (
+            <>
             <h3>백업</h3>
             <div className="update-row">
               <span>원고는 1시간마다 자동 백업 (시간·일·주·월)</span>
@@ -3923,6 +3994,10 @@ export function App() {
               <button onClick={() => (setSettings(false), void importFolder())}>폴더 → 프로젝트…</button>
               <button onClick={() => (setSettings(false), void importProjectFile())}>프로젝트 파일…</button>
             </div>
+            </>
+            )}
+            {sTab === "general" && (
+            <>
             <h3>버전</h3>
             <div className="update-row">
               <span>글방 v2 {version}</span>
@@ -3964,178 +4039,164 @@ export function App() {
               빠르게 열기 · ⇧⌘O 파일 열기 · ⇧⌘F 검색 · ⌘9 마크업 · ⇧⌘E 내보내기
               · ⌘[ ⌘] 뒤로·앞으로
             </p>
+            </>
+            )}
           </div>
         </div>
       )}
 
       {exportOpen && (
         <div className="overlay" onMouseDown={() => setExportOpen(false)}>
-          <div
-            className="panel"
-            onMouseDown={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-label="내보내기"
-          >
-            <h2>내보내기</h2>
-            <p className="hint">코멘트·지울 표시·추가자료는 빠집니다.</p>
-            <ExportPreview
-              styleId={styleId}
-              author={author}
-              target={() => {
-                const paths = current ? [current.path] : rows.slice(0, 3).map((r) => r.path);
-                const title = current ? (rows.find((r) => r.path === current.path)?.title ?? "글") : (place?.name ?? "글");
-                return { paths, title };
-              }}
-            />
-            <div className="export-row">
-              <b>스타일</b>
-              <select
-                value={styleId}
-                onChange={(e) => pickStyle(e.target.value)}
-              >
-                {styles.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                    {s.builtin ? "" : " ★"}
-                  </option>
+          <div className="panel export-panel" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="내보내기">
+            <div className="ex-head">
+              <h2>내보내기</h2>
+              <div className="ex-formats" role="tablist">
+                {(
+                  [
+                    ["pdf", "PDF"],
+                    ["docx", "Word"],
+                    ["epub", "ePub"],
+                    ["rtf", "RTF"],
+                    ["html", "HTML"],
+                    ["md", "Markdown"],
+                    ["textpack", "TextBundle"],
+                    ["txt", "텍스트"],
+                  ] as const
+                ).map(([f, label]) => (
+                  <button key={f} role="tab" aria-selected={exFormat === f} className={exFormat === f ? "on" : ""} onClick={() => setExFormat(f)}>
+                    {label}
+                  </button>
                 ))}
-              </select>
-              <button
-                onClick={() =>
-                  setStyleEdit(
-                    styles.find((s) => s.id === styleId) ?? styles[0] ?? null,
-                  )
-                }
-              >
-                편집…
-              </button>
-            </div>
-            {(["sheet", "group"] as const).map((scope) => (
-              <div key={scope} className="export-row">
-                <b>
-                  {scope === "sheet"
-                    ? "이 시트"
-                    : `‘${place?.name ?? ""}’ 전체`}
-                </b>
-                {(["pdf", "docx", "epub", "rtf", "html", "md", "textpack", "txt"] as const).map(
-                  (f) => (
-                    <button
-                      key={f}
-                      disabled={scope === "sheet" && !current}
-                      title={
-                        f === "pdf" ? "인쇄 창에서 ‘PDF로 저장’" : undefined
-                      }
-                      onClick={() => void doExport(f, scope)}
-                    >
-                      {
-                        (
-                          {
-                            pdf: "PDF",
-                            docx: "Word",
-                            epub: "ePub",
-                            rtf: "RTF",
-                            textpack: "TextBundle",
-                            html: "HTML",
-                            md: "Markdown",
-                            txt: "텍스트",
-                          } as const
-                        )[f]
-                      }
-                    </button>
-                  ),
-                )}
               </div>
-            ))}
-            <div className="export-row">
-              <b>복사</b>
-              <button
-                disabled={!current}
-                onClick={() => void copyAs("rich", "sheet")}
-                title="Pages·메일·한글 등에 서식 그대로"
-              >
-                서식 있는 글
-              </button>
-              <button
-                disabled={!current}
-                onClick={() => void copyAs("md", "sheet")}
-              >
-                Markdown
-              </button>
-              <button
-                disabled={!current}
-                onClick={() => void copyAs("html", "sheet")}
-              >
-                HTML
-              </button>
             </div>
-            <label className="export-row">
-              <b>저자</b>
-              <input
-                className="grow-input"
-                value={author}
-                placeholder="ePub 전자책에 넣을 이름"
-                onChange={(e) => {
-                  setAuthor(e.target.value);
-                  try {
-                    localStorage.setItem("gb.author", e.target.value);
-                  } catch {
-                    /* 괜찮음 */
-                  }
-                }}
-              />
-            </label>
-            <div className="export-row">
-              <b>ePub 표지</b>
-              <button
-                onClick={async () => {
-                  const { open: pickFile } = await import("@tauri-apps/plugin-dialog");
-                  const f = await pickFile({ filters: [{ name: "그림", extensions: ["png", "jpg", "jpeg", "gif", "webp"] }] });
-                  if (typeof f === "string") setCover(f);
-                }}
-              >
-                {cover ? "바꾸기…" : "그림 고르기…"}
-              </button>
-              {cover && (
-                <>
-                  <span className="hint small cover-name">{cover.split("/").pop()}</span>
-                  <button onClick={() => setCover("")}>빼기</button>
-                </>
+            <div className="ex-body">
+              <div className="ex-left">
+                <h3>무엇을</h3>
+                <label>
+                  <input type="radio" checked={exScope === "sheet"} disabled={!current} onChange={() => setExScope("sheet")} /> 이 시트
+                </label>
+                <label>
+                  <input type="radio" checked={exScope === "group"} onChange={() => setExScope("group")} /> ‘{place?.name ?? ""}’ 전체 ({rows.length}개)
+                </label>
+                {["pdf", "docx", "epub", "rtf", "html"].includes(exFormat) && (
+                  <>
+                    <h3>스타일</h3>
+                    <div className="ex-style">
+                      <select value={styleId} onChange={(e) => pickStyle(e.target.value)}>
+                        {styles.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                            {s.builtin ? "" : " ★"}
+                          </option>
+                        ))}
+                      </select>
+                      <button onClick={() => setStyleEdit(styles.find((s) => s.id === styleId) ?? styles[0] ?? null)}>편집…</button>
+                    </div>
+                    <div className="ex-style">
+                      <button
+                        onClick={async () => {
+                          const { save } = await import("@tauri-apps/plugin-dialog");
+                          const st = styles.find((x) => x.id === styleId);
+                          const dest = await save({ defaultPath: `${st?.name ?? "스타일"}.gbstyle`, filters: [{ name: "글방 스타일", extensions: ["gbstyle"] }] });
+                          if (dest) await api.exportStyleFile(styleId, dest).then(() => say("스타일을 파일로 저장했습니다"), (e) => say(String(e)));
+                        }}
+                      >
+                        스타일 파일로…
+                      </button>
+                      <button
+                        onClick={async () => {
+                          const { open: pickFile } = await import("@tauri-apps/plugin-dialog");
+                          const f = await pickFile({ filters: [{ name: "글방 스타일", extensions: ["gbstyle", "json"] }] });
+                          if (typeof f !== "string") return;
+                          try {
+                            const st = await api.importStyleFile(f);
+                            setStyles(await api.exportStyles());
+                            pickStyle(st.id);
+                            say(`‘${st.name}’ 스타일을 가져왔습니다`);
+                          } catch (e) {
+                            say(String(e));
+                          }
+                        }}
+                      >
+                        가져오기…
+                      </button>
+                    </div>
+                  </>
+                )}
+                {exFormat === "epub" && (
+                  <>
+                    <h3>전자책</h3>
+                    <input
+                      className="grow-input"
+                      value={author}
+                      placeholder="저자 이름"
+                      onChange={(e) => {
+                        setAuthor(e.target.value);
+                        try {
+                          localStorage.setItem("gb.author", e.target.value);
+                        } catch {
+                          /* 괜찮음 */
+                        }
+                      }}
+                    />
+                    <div className="ex-style">
+                      <button
+                        onClick={async () => {
+                          const { open: pickFile } = await import("@tauri-apps/plugin-dialog");
+                          const f = await pickFile({ filters: [{ name: "그림", extensions: ["png", "jpg", "jpeg", "gif", "webp"] }] });
+                          if (typeof f === "string") setCover(f);
+                        }}
+                      >
+                        {cover ? "표지 바꾸기…" : "표지 그림…"}
+                      </button>
+                      {cover && <button onClick={() => setCover("")}>표지 빼기</button>}
+                    </div>
+                    {cover && <span className="hint small cover-name">{cover.split("/").pop()}</span>}
+                  </>
+                )}
+                <p className="hint small">
+                  {exFormat === "pdf"
+                    ? "인쇄 창이 열리면 왼쪽 아래 ‘PDF’ › ‘PDF로 저장’을 고르세요."
+                    : exFormat === "docx"
+                      ? "Pages·한글·Word에서 열립니다."
+                      : exFormat === "textpack"
+                        ? "그림까지 묶은 마크다운 (Bear·iA Writer·Ulysses)."
+                        : exFormat === "rtf"
+                          ? "TextEdit·Pages·한글에서 서식과 함께 열립니다."
+                          : "코멘트·지울 표시·추가자료는 빠집니다."}
+                </p>
+              </div>
+              <div className="ex-right">
+                <ExportPreview
+                  key={`${exFormat}-${exScope}`}
+                  format={exFormat}
+                  styleId={styleId}
+                  author={author}
+                  target={() => {
+                    const paths = exScope === "sheet" && current ? [current.path] : rows.slice(0, 3).map((r) => r.path);
+                    const title = exScope === "sheet" && current ? (rows.find((r) => r.path === current.path)?.title ?? "글") : (place?.name ?? "글");
+                    return { paths, title, more: exScope === "group" && rows.length > 3 };
+                  }}
+                />
+              </div>
+            </div>
+            <div className="dialog-btns ex-foot">
+              {(exFormat === "html" || exFormat === "md") && (
+                <button disabled={exScope === "sheet" && !current} onClick={() => void copyAs(exFormat, exScope)}>
+                  복사
+                </button>
               )}
-            </div>
-            <div className="export-row">
-              <b>스타일 파일</b>
-              <button
-                onClick={async () => {
-                  const { save } = await import("@tauri-apps/plugin-dialog");
-                  const st = styles.find((x) => x.id === styleId);
-                  const dest = await save({ defaultPath: `${st?.name ?? "스타일"}.gbstyle`, filters: [{ name: "글방 스타일", extensions: ["gbstyle"] }] });
-                  if (dest) await api.exportStyleFile(styleId, dest).then(() => say("스타일을 파일로 저장했습니다"), (e) => say(String(e)));
-                }}
-              >
-                이 스타일 내보내기…
-              </button>
-              <button
-                onClick={async () => {
-                  const { open: pickFile } = await import("@tauri-apps/plugin-dialog");
-                  const f = await pickFile({ filters: [{ name: "글방 스타일", extensions: ["gbstyle", "json"] }] });
-                  if (typeof f !== "string") return;
-                  try {
-                    const st = await api.importStyleFile(f);
-                    setStyles(await api.exportStyles());
-                    pickStyle(st.id);
-                    say(`‘${st.name}’ 스타일을 가져왔습니다`);
-                  } catch (e) {
-                    say(String(e));
-                  }
-                }}
-              >
-                가져오기…
+              {!["md", "txt", "textpack", "html"].includes(exFormat) && (
+                <button disabled={exScope === "sheet" && !current} onClick={() => void copyAs("rich", exScope)} title="Pages·메일·한글 등에 서식 그대로">
+                  서식 있는 글로 복사
+                </button>
+              )}
+              <span className="grow" />
+              <button onClick={() => setExportOpen(false)}>닫기</button>
+              <button className="primary" disabled={exScope === "sheet" && !current} onClick={() => void doExport(exFormat, exScope)}>
+                {exFormat === "pdf" ? "인쇄·PDF로…" : "내보내기…"}
               </button>
             </div>
-            <p className="hint small">
-              PDF는 인쇄 창이 열리면 왼쪽 아래 ‘PDF’ › ‘PDF로 저장’을 고르세요.
-              Word(.docx)는 Pages·한글에서도 열립니다.
-            </p>
           </div>
         </div>
       )}
