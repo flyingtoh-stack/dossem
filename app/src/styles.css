@@ -825,3 +825,27 @@ html.vibrant .dash { background: var(--list) !important; }
 .ctx-menu button .grow-l { flex: 1; }
 .ctx-menu button kbd { font: 11.5px var(--sans, -apple-system, sans-serif); color: var(--muted); }
 .ctx-menu button:disabled { opacity: .4; pointer-events: none; }
+
+/* 거품 편집 창 */
+.bubble-pop { position: fixed; width: 330px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 34px rgba(0,0,0,.2); padding: 12px 14px; z-index: 50; font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
+.bp-title { font-size: 13px; }
+.bp-row { display: flex; align-items: flex-start; gap: 8px; }
+.bp-row > span { width: 34px; color: var(--muted); padding-top: 6px; flex: none; }
+.bp-row input, .bp-row textarea { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; background: var(--bg); color: var(--text); font: 13px inherit; resize: vertical; }
+.bp-btns { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.bp-btns button { padding: 4px 10px; border-radius: 7px; border: 1px solid var(--line); background: none; color: var(--text); font-size: 12.5px; }
+.bp-btns button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.bp-btns .danger-btn { border-color: transparent; }
+.gb-link, .gb-annotation, .gb-fn, .gb-imgprev img { cursor: pointer; }
+
+/* 통계 창 (위쪽 카운터) */
+.stat-pop { position: fixed; right: 24px; top: 92px; width: 260px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 34px rgba(0,0,0,.2); padding: 12px 14px; z-index: 50; font-size: 13px; }
+.stat-pop table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+.stat-pop td { padding: 4px 0; border-bottom: 1px solid var(--line); }
+.stat-pop td:last-child { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.stat-pop .sel-n { color: var(--accent); font-weight: 600; }
+.stat-unit { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.stat-unit span { flex: 1; }
+.stat-unit button { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--text); font-size: 12px; }
+.stat-unit button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.counter-top.on { background: var(--accent-soft); color: var(--accent); }

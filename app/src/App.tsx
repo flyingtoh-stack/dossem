@@ -84,6 +84,13 @@ type Place =
   | { kind: "external"; path: string; name: string; deep?: boolean }
   | { kind: "filter"; path: string; name: string };
 
+/** 초 → ‘3분 20초’ */
+function fmtSecs(t: number): string {
+  const m = Math.floor(t / 60);
+  const sec = t % 60;
+  return m ? `${m}분${sec ? ` ${sec}초` : ""}` : `${sec}초`;
+}
+
 /** 공용 오른쪽 클릭 메뉴 한 줄 (label 없으면 구분선) */
 type MenuItem = { label?: string; run?: () => unknown; danger?: boolean; off?: boolean; key?: string };
 
@@ -124,6 +131,8 @@ interface Prefs extends EditorPrefs {
   imgGray?: boolean;
   /** 반투명 사이드바 (맥) */
   vibrant?: boolean;
+  /** 타자기 모드 끔 (켜면 강조·고정 스크롤 설정대로) */
+  typewriterOff?: boolean;
 }
 const DEFAULT_PREFS: Prefs = {
   highlight: "off",
@@ -336,6 +345,8 @@ export function App() {
     node: TreeNode;
   }>(null);
   const [selStats, setSelStats] = useState<Stats | null>(null);
+  /** 위쪽 카운터를 누르면 뜨는 통계 창 (Ulysses) */
+  const [statPop, setStatPop] = useState(false);
   const [ctx, setCtx] = useState<null | {
     x: number;
     y: number;
@@ -1603,6 +1614,8 @@ export function App() {
             ? "zoomOut"
             : k === "0"
               ? "zoomReset"
+              : k === "t" && e.ctrlKey && e.metaKey
+                ? "typewriter"
               : k === "1"
                 ? "panes3"
                 : k === "2"
@@ -1754,6 +1767,18 @@ export function App() {
         return setDash((d) => !d);
       case "hideUI":
         return setHideUI((h) => !h);
+      case "typewriter":
+        return setPrefs((p) => {
+          const on = !p.typewriterOff && (p.fixed !== "off" || p.highlight !== "off");
+          if (on) return { ...p, typewriterOff: true };
+          // 켤 때 둘 다 꺼져 있었으면 가운데 고정 + 문장 강조
+          return {
+            ...p,
+            typewriterOff: false,
+            fixed: p.fixed === "off" ? "middle" : p.fixed,
+            highlight: p.highlight === "off" ? "sentence" : p.highlight,
+          };
+        });
       case "newSheet":
         return void newSheet();
       case "newGroup":
@@ -2029,6 +2054,12 @@ export function App() {
   const showList = !hideUI && panes >= 2;
   const showDash = !hideUI && dash && !!current;
   const isFile = !!current && isTextFile(current.path);
+  /** 타자기 모드가 꺼져 있으면 강조·고정 스크롤 없이 */
+  const twOn = !prefs.typewriterOff && (prefs.fixed !== "off" || prefs.highlight !== "off");
+  const edPrefs = useMemo(
+    () => (prefs.typewriterOff ? { ...prefs, fixed: "off" as const, highlight: "off" as const } : prefs),
+    [prefs],
+  );
   const counterText = stats
     ? prefs.counter === "chars"
       ? `${stats.chars.toLocaleString()} 글자`
@@ -3170,6 +3201,18 @@ export function App() {
                 ✦
               </button>
             )}
+            {tb("typewriter") && (
+              <button
+                className={`tbtn tw-btn${twOn ? " on" : ""}`}
+                title={`타자기 모드 ${twOn ? "끄기" : "켜기"} (⌃⌘T)`}
+                onClick={() => act("typewriter")}
+              >
+                <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="2.5" y="8" width="15" height="8" rx="1.6" />
+                  <path d="M6 8V3.5h8V8M5.5 11h1M9 11h2M13.5 11h1M7 13.5h6" />
+                </svg>
+              </button>
+            )}
             {(tb("font") ||
               tb("bold") ||
               tb("italic") ||
@@ -3276,7 +3319,7 @@ export function App() {
                 <Editor
                   path={d.path}
                   text={d.text}
-                  prefs={prefs}
+                  prefs={edPrefs}
                   onSave={save}
                   onStats={() => {}}
                   onCursor={() => {}}
@@ -3295,19 +3338,9 @@ export function App() {
           <>
             {stats && !hideUI && (
               <button
-                className="counter-top"
-                title="눌러서 단위 바꾸기"
-                onClick={() =>
-                  setPrefs({
-                    ...prefs,
-                    counter:
-                      prefs.counter === "chars"
-                        ? "words"
-                        : prefs.counter === "words"
-                          ? "pages"
-                          : "chars",
-                  })
-                }
+                className={`counter-top${statPop ? " on" : ""}`}
+                title="통계 보기"
+                onClick={() => setStatPop((x) => !x)}
               >
                 {counterText}
               </button>
@@ -3365,7 +3398,7 @@ export function App() {
                 key={current.path}
                 path={current.path}
                 text={current.text}
-                prefs={prefs}
+                prefs={edPrefs}
                 onSave={save}
                 onStats={(s, l, t) => {
                   setStats(s);
@@ -3413,7 +3446,7 @@ export function App() {
                     key={`side:${side.path}`}
                     path={side.path}
                     text={side.text}
-                    prefs={prefs}
+                    prefs={edPrefs}
                     onSave={save}
                     onStats={() => {}}
                     onCursor={() => {}}
@@ -4245,6 +4278,10 @@ export function App() {
             <>
             <h3>집중</h3>
             <label>
+              <input type="checkbox" checked={twOn} onChange={() => act("typewriter")} />{" "}
+              타자기 모드 (⌃⌘T · 보기 메뉴 · 도구 막대) — 아래 강조·고정 스크롤을 함께 켜고 끔
+            </label>
+            <label>
               <input
                 type="checkbox"
                 checked={prefs.autoHideToolbar}
@@ -4635,6 +4672,57 @@ export function App() {
         </div>
       )}
 
+      {statPop && stats && current && (
+        <div className="ctx-back" onMouseDown={() => setStatPop(false)}>
+          <div className="stat-pop" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="통계">
+            <b>통계{selStats ? " — 고른 글 / 전체" : ""}</b>
+            <table>
+              <tbody>
+                {(
+                  [
+                    ["글자", "chars"],
+                    ["공백 뺀 글자", "charsNoSpace"],
+                    ["어절(단어)", "words"],
+                    ["문장", "sentences"],
+                    ["문단", "paragraphs"],
+                    ["원고지(200자)", "manuscriptPages"],
+                  ] as const
+                ).map(([l, k]) => (
+                  <tr key={k}>
+                    <td>{l}</td>
+                    <td>
+                      {selStats && <span className="sel-n">{selStats[k].toLocaleString()} / </span>}
+                      {stats[k].toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+                <tr>
+                  <td>읽기 시간</td>
+                  <td>{fmtSecs(stats.readingSeconds)}</td>
+                </tr>
+                <tr>
+                  <td>말하기 시간</td>
+                  <td>{fmtSecs(Math.round(stats.chars / 5))}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div className="stat-unit">
+              <span>위에 보일 것</span>
+              {(
+                [
+                  ["chars", "글자"],
+                  ["words", "어절"],
+                  ["pages", "원고지"],
+                ] as const
+              ).map(([k, l]) => (
+                <button key={k} className={prefs.counter === k ? "on" : ""} onClick={() => setPrefs({ ...prefs, counter: k })}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
       {menu && (
         <div
           className="ctx-back"

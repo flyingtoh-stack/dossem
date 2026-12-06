@@ -1,5 +1,6 @@
 // 에디터: CodeMirror 6 + 실시간 마크업(Rust WASM) + 집중 기능 + 자동 저장(한글 조합 중에는 미룸)
-import { useEffect, useImperativeHandle, useRef, type Ref, type MouseEvent as RMouseEvent } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref, type MouseEvent as RMouseEvent } from 'react';
+import { BubblePop, bubbleAt, type BubbleInfo } from './Bubble';
 import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
@@ -182,6 +183,8 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
   statsRef.current = onStats;
   const cursorRef = useRef(onCursor);
   cursorRef.current = onCursor;
+  const [bubble, setBubble] = useState<BubbleInfo | null>(null);
+  const bubbleRef = useRef(setBubble);
   const extra = useRef({ imageSrc, onOpenUrl, onSelection, onSelectionText, onTyping, onPasteImage, focusOnOpen });
   extra.current = { imageSrc, onOpenUrl, onSelection, onSelectionText, onTyping, onPasteImage, focusOnOpen };
 
@@ -241,6 +244,17 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
         keymap.of([{ key: 'Enter', run: (v) => tableEnter(v) || continueList(v) }, { key: 'Tab', run: tableTab(1) }, { key: 'Shift-Tab', run: tableTab(-1) }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         liveMarkup((s, l, t) => statsRef.current(s, l, t), { image: (raw) => extra.current.imageSrc?.(raw) ?? null }),
         linkClick((u) => extra.current.onOpenUrl?.(u)),
+        // 거품(링크·각주·주석·그림)을 누르면 편집 창
+        EditorView.domEventHandlers({
+          mousedown(e, v) {
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
+            const b = bubbleAt(v, e.target as HTMLElement);
+            if (!b) return false;
+            e.preventDefault();
+            bubbleRef.current(b);
+            return true;
+          },
+        }),
         tableView,
         tableArrows,
         mathView,
@@ -508,5 +522,28 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
     v.focus();
   };
 
-  return <div className="editor-host" ref={host} onMouseDown={focusEnd} />;
+  return (
+    <>
+      <div className="editor-host" ref={host} onMouseDown={focusEnd} />
+      {bubble && (
+        <BubblePop
+          info={bubble}
+          onApply={(m) => {
+            const v = view.current;
+            if (!v) return;
+            v.dispatch({ changes: { from: bubble.from, to: bubble.to, insert: m } });
+            v.focus();
+          }}
+          onRemove={(keep) => {
+            const v = view.current;
+            if (!v) return;
+            v.dispatch({ changes: { from: bubble.from, to: bubble.to, insert: keep }, selection: { anchor: bubble.from + keep.length } });
+            v.focus();
+          }}
+          onOpen={(u) => extra.current.onOpenUrl?.(u)}
+          onClose={() => setBubble(null)}
+        />
+      )}
+    </>
+  );
 }

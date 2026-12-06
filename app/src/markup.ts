@@ -77,6 +77,10 @@ class FootnoteWidget extends WidgetType {
     el.title = this.note;
     return el;
   }
+  // 눌러서 각주 편집 창을 열 수 있게 (에디터가 이벤트를 받음)
+  ignoreEvent() {
+    return false;
+  }
 }
 
 /** 본문 그림 미리보기 (그림 줄 아래) */
