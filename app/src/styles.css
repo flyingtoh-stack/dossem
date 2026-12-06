@@ -24,13 +24,13 @@
 }
 @media (prefers-color-scheme: dark) {
   :root[data-theme='system'] {
-    --bg: #1d1f23; --lib: #16181b; --list: #1a1c20; --line: #2c2f35; --text: #e3e4e6; --muted: #868b94;
+    --bg: #202222; --lib: #181a1a; --list: #1c1e1e; --line: #2e3131; --text: #eaeaea; --muted: #868b94;
     --accent: #6fb7b3; --accent-soft: #24393a; --sel: #3d7c7a; --mark: #5a5021; --syntax: #5a5f68; --comment: #c9b46a;
     color-scheme: dark;
   }
 }
 :root[data-theme='dark'] {
-  --bg: #1d1f23; --lib: #16181b; --list: #1a1c20; --line: #2c2f35; --text: #e3e4e6; --muted: #868b94;
+  --bg: #202222; --lib: #181a1a; --list: #1c1e1e; --line: #2e3131; --text: #eaeaea; --muted: #868b94;
   --accent: #6fb7b3; --accent-soft: #24393a; --sel: #3d7c7a; --mark: #5a5021; --syntax: #5a5f68; --comment: #c9b46a;
   color-scheme: dark;
 }
@@ -971,8 +971,9 @@ html.vibrant .dash { background: var(--list) !important; }
 .pv-bar[hidden] { display: none !important; }
 
 /* 0.20.7 어두운 화면 글씨 또렷하게 — 본문 글자를 더 밝게, 맥의 얇은 다듬기(antialiased) 대신 기본 다듬기로 굵기 살림 */
-:root[data-theme='dark'] .editor-host .cm-content { color: color-mix(in srgb, var(--text) 55%, #ffffff); -webkit-font-smoothing: auto; }
-@media (prefers-color-scheme: dark) { :root[data-theme='system'] .editor-host .cm-content { color: color-mix(in srgb, var(--text) 55%, #ffffff); -webkit-font-smoothing: auto; } }
+:root[data-theme='dark'] .editor-host .cm-content { color: var(--text); -webkit-font-smoothing: auto; }
+@media (prefers-color-scheme: dark) { :root[data-theme='system'] .editor-host .cm-content { color: var(--text); -webkit-font-smoothing: auto; } }
+/* 0.20.8 Ulysses 어두운 화면과 같게: 바탕 #202222, 제목·본문 글자 #EAEAEA */
 /* 타자기 모드: 글 처음·끝에서도 지금 줄이 정한 자리(위·가운데·아래)에 오도록 위아래 여백 */
 .editor-host .cm-editor.gb-tw-middle .cm-scroller { padding-top: 46vh; padding-bottom: 50vh; }
 .editor-host .cm-editor.gb-tw-top .cm-scroller { padding-top: 22vh; padding-bottom: 75vh; }
@@ -1010,3 +1011,20 @@ body.gb-img-moving, body.gb-img-moving * { cursor: grabbing !important; }
 .gb-img-ghost img { width: 100%; display: block; }
 .gb-img-drop { position: fixed; z-index: 9998; height: 4px; border-radius: 2px; background: #3b8cff; pointer-events: none; }
 .gb-img-drop::after { content: attr(data-label); position: absolute; left: 0; top: 6px; padding: 1px 7px; border-radius: 8px; background: #3b8cff; color: #fff; font: 11.5px/1.6 var(--sans); white-space: nowrap; }
+
+/* 0.20.8 내보내기 미리보기 밤: 쪽 자체를 어둡게, 글씨는 밝게 (그림은 원래 색) — 고급 화면에도 */
+.pv-dark .pv-pages .pagedjs_pages { filter: invert(0.88) hue-rotate(180deg); }
+.pv-dark .pv-pages .pagedjs_pages img, .pv-dark .pv-pages .pagedjs_pages video { filter: invert(1) hue-rotate(180deg); }
+.pv-dark .pv-pages .pagedjs_page { box-shadow: 0 2px 14px rgba(0,0,0,.5); }
+.export-simple.pv-dark .exs-preview .pv-pages, .export-simple.pv-dark .exs-preview .pv-text { background: #151617; }
+.pv-dark .pv-text { color: #e6e6e6; }
+/* 0.20.8 내보내기 창의 맥 창 단추 (빨강 닫기 · 노랑 내리기 · 초록 크게) */
+.exs-top .traffic { display: inline-flex; gap: 8px; margin: 0 14px 0 4px; align-items: center; }
+.exs-top .tl { width: 13px; height: 13px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.25); }
+.exs-top .tl svg { width: 9px; height: 9px; stroke: rgba(0,0,0,.6); stroke-width: 1.6; stroke-linecap: round; fill: none; opacity: 0; }
+.exs-top .traffic:hover .tl svg { opacity: 1; }
+.exs-top .tl-close { background: #ff5f57; }
+.exs-top .tl-min { background: #febc2e; }
+.exs-top .tl-zoom { background: #28c840; }
+/* 크게: 앱 창 가득 (맨 위는 맥 창 단추 자리를 비워 둠) */
+.panel.export-simple.exs-zoomed { position: fixed; top: 40px; left: 8px; right: 8px; bottom: 8px; width: auto; height: auto; max-width: none; max-height: none; }

@@ -99,9 +99,9 @@ pub fn rtf(sheets: &[&str], style: &ExportStyle) -> String {
             BlockKind::Heading { level } => {
                 let hs = (size as f32
                     * match level {
-                        1 => 2.3,
-                        2 => 1.6,
-                        3 => 1.15,
+                        1 => 2.6,
+                        2 => 2.0,
+                        3 => 1.4,
                         _ => 1.0,
                     })
                 .round() as i32;
