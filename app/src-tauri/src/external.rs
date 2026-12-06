@@ -141,7 +141,9 @@ impl AppState {
                 let mut subs = Vec::new();
                 for en in rd.flatten() {
                     let p = en.path();
-                    if p.is_dir() {
+                    if bundle_text(&p).is_some() {
+                        has_text = true;
+                    } else if p.is_dir() {
                         if !skip(&p) {
                             subs.push(p);
                         }
@@ -357,6 +359,21 @@ fn hidden(p: &Path) -> bool {
         .is_some_and(|n| n.starts_with('.'))
 }
 
+/// TextBundle(.textbundle 폴더)이면 그 안의 글 파일 — 한 파일처럼 다룬다 (그림은 assets/)
+pub(crate) fn bundle_text(p: &Path) -> Option<PathBuf> {
+    let is_bundle = p.is_dir()
+        && p.extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|x| x.eq_ignore_ascii_case("textbundle"));
+    if !is_bundle {
+        return None;
+    }
+    ["text.md", "text.markdown", "text.txt"]
+        .iter()
+        .map(|n| p.join(n))
+        .find(|f| f.is_file())
+}
+
 fn collect(dir: &Path, deep: bool, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
@@ -366,7 +383,9 @@ fn collect(dir: &Path, deep: bool, out: &mut Vec<PathBuf>) {
         if hidden(&p) {
             continue;
         }
-        if p.is_dir() {
+        if let Some(t) = bundle_text(&p) {
+            out.push(t);
+        } else if p.is_dir() {
             if deep {
                 collect(&p, deep, out);
             }
@@ -379,6 +398,20 @@ fn collect(dir: &Path, deep: bool, out: &mut Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn textbundle_is_one_file() {
+        let t = tempfile::tempdir().unwrap();
+        let b = t.path().join("글.textbundle");
+        std::fs::create_dir_all(b.join("assets")).unwrap();
+        std::fs::write(b.join("text.md"), "# 묶음 글").unwrap();
+        std::fs::write(t.path().join("보통.md"), "# 보통").unwrap();
+        let mut out = Vec::new();
+        collect(t.path(), false, &mut out);
+        out.sort();
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().any(|p| p.ends_with("글.textbundle/text.md")));
+    }
 
     #[test]
     fn nfd_text_shown_composed() {

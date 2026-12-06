@@ -5,6 +5,7 @@ import { EditorView, keymap, drawSelection, placeholder } from '@codemirror/view
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, search, openSearchPanel } from '@codemirror/search';
 import { liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, selectionSpaces, type Highlight, type Fixed, type Stats, type Line } from './markup';
+import { paragraphNumbers } from './paragraphs';
 import { codeHighlight, htmlHasFormatting, htmlToMarkdown, mathView, type MarkSet } from './rich';
 
 export interface EditorPrefs {
@@ -15,6 +16,8 @@ export interface EditorPrefs {
   pasteMd?: boolean;
   /** 굵게·기울임·하이라이트·지움 표시 */
   marks?: MarkSet;
+  /** 문단 번호 (왼쪽 여백) */
+  paraNumbers?: boolean;
 }
 
 export interface EditorHandle {
@@ -180,7 +183,7 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
     pending.current = { timer: window.setTimeout(tick, 400), path: forPath };
   };
 
-  const focusExt = (): Extension => [focusMode(() => prefsRef.current.highlight, () => prefsRef.current.marker), fixedScroll(() => prefsRef.current.fixed)];
+  const focusExt = (): Extension => [focusMode(() => prefsRef.current.highlight, () => prefsRef.current.marker), fixedScroll(() => prefsRef.current.fixed), prefsRef.current.paraNumbers ? paragraphNumbers : []];
 
   // 시트가 바뀌면 새 상태로 (앞 시트는 먼저 저장)
   useEffect(() => {
@@ -295,7 +298,7 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
   useEffect(() => {
     view.current?.dispatch({ effects: focusComp.current.reconfigure(focusExt()) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefs.highlight, prefs.marker, prefs.fixed]);
+  }, [prefs.highlight, prefs.marker, prefs.fixed, prefs.paraNumbers]);
 
   useImperativeHandle(handle, () => ({
     wrap(before, after = before) {

@@ -102,6 +102,29 @@ class ImageWidget extends WidgetType {
   }
 }
 
+/** 동영상 미리보기 (![](영상.mp4)) */
+class VideoWidget extends WidgetType {
+  constructor(readonly src: string) {
+    super();
+  }
+  eq(o: VideoWidget) {
+    return o.src === this.src;
+  }
+  toDOM() {
+    const wrap = document.createElement('span');
+    wrap.className = 'gb-imgprev gb-video';
+    const v = document.createElement('video');
+    v.src = this.src;
+    v.controls = true;
+    v.preload = 'metadata';
+    wrap.appendChild(v);
+    return wrap;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
 export interface MarkupOptions {
   /** 그림 경로 → 화면에 보일 주소 (없으면 미리보기 안 함) */
   image?(raw: string): string | null;
@@ -146,7 +169,7 @@ function build(view: EditorView, lines: Line[], opts: MarkupOptions): Decoration
       if (m.k === 'image' && opts.image && m.xs != null && m.xe != null) {
         const raw = doc.sliceString(m.xs, m.xe).split(' "')[0].trim();
         const src = opts.image(raw);
-        if (src) marks.push([m.e, m.e, Decoration.widget({ widget: new ImageWidget(src), side: 1 })]);
+        if (src) marks.push([m.e, m.e, Decoration.widget({ widget: /\.(mp4|m4v|mov|webm)$/i.test(raw) ? new VideoWidget(src) : new ImageWidget(src), side: 1 })]);
       }
       if (m.ts > m.s) marks.push([m.s, m.ts, syntax]);
       if (m.te > m.ts) marks.push([m.ts, m.te, Decoration.mark({ class: `gb-${m.k}` })]);
