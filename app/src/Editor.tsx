@@ -37,6 +37,8 @@ export interface EditorHandle {
   selection(): { from: number; to: number; text: string };
   /** 커서가 있는 문단(줄) */
   paragraph(): { from: number; to: number; text: string };
+  /** 링크 (⌘K): 링크 편집 창을 연다 — 링크 안이면 그 링크, 아니면 고른 글(또는 커서 낱말)로 새 링크 */
+  link(): void;
   /** 수정 모드: 다음·이전 고친 곳 */
   revStep(dir: 1 | -1): boolean;
   /** 수정 모드: 받기(true)·버리기(false) — all이면 전부, 아니면 커서 자리 것. 처리한 수 */
@@ -393,7 +395,22 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
         v.focus();
         return;
       }
-      // ③ 감싸기 (고른 글이 없으면 빈 표시 쌍 사이에 커서)
+      // ③ 고른 글이 없고 커서가 낱말 안에 있으면 그 낱말을 감싼다 (Ulysses처럼)
+      if (sel.empty) {
+        const w = /[\p{L}\p{N}]/u;
+        let x = fromOff;
+        let y = fromOff;
+        while (x > 0 && w.test(lt[x - 1])) x--;
+        while (y < lt.length && w.test(lt[y])) y++;
+        if (x < fromOff && fromOff < y) {
+          const word = lt.slice(x, y);
+          const a = line.from + x;
+          v.dispatch({ changes: { from: a, to: line.from + y, insert: before + word + after }, selection: { anchor: sel.from + bl } });
+          v.focus();
+          return;
+        }
+      }
+      // ④ 감싸기 (고른 글이 없으면 빈 표시 쌍 사이에 커서)
       v.dispatch({ changes: { from: sel.from, to: sel.to, insert: before + inner + after }, selection: { anchor: sel.from + bl, head: sel.from + bl + inner.length } });
       v.focus();
     },
@@ -422,6 +439,38 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
       if (!v) return { from: 0, to: 0, text: '' };
       const r = v.state.selection.main;
       return { from: r.from, to: r.to, text: v.state.sliceDoc(r.from, r.to) };
+    },
+    link() {
+      const v = view.current;
+      if (!v) return;
+      const st = v.state;
+      const sel = st.selection.main;
+      const line = st.doc.lineAt(sel.head);
+      const lt = line.text;
+      const off = sel.head - line.from;
+      type Sp = { k: string; s: number; e: number; ts: number; te: number; xs: number | null; xe: number | null };
+      const spans = parse(lt).flatMap((l) => l.i as unknown as Sp[]);
+      const hit = spans.filter((x) => x.k === 'link' && x.s <= off && x.e >= off).sort((p, q) => p.e - p.s - (q.e - q.s))[0];
+      const at = v.coordsAtPos(sel.from) ?? v.coordsAtPos(sel.head);
+      const pos = { x: at?.left ?? 200, y: at?.bottom ?? 200 };
+      if (hit) {
+        const inside = hit.xs != null && hit.xe != null ? lt.slice(hit.xs, hit.xe) : '';
+        const m = /^\s*(\S+)(?:\s+"(.*)")?\s*$/.exec(inside);
+        setBubble({ kind: 'link', from: line.from + hit.s, to: line.from + hit.e, ...pos, text: lt.slice(hit.ts, hit.te), url: m ? m[1] : inside, title: m?.[2] ?? '', note: '' });
+        return;
+      }
+      let from = sel.from;
+      let to = sel.to;
+      if (sel.empty) {
+        const w = /[\p{L}\p{N}]/u;
+        let x = off;
+        let y = off;
+        while (x > 0 && w.test(lt[x - 1])) x--;
+        while (y < lt.length && w.test(lt[y])) y++;
+        from = line.from + x;
+        to = line.from + y;
+      }
+      setBubble({ kind: 'link', from, to, ...pos, text: st.sliceDoc(from, to), url: '', title: '', note: '' });
     },
     revStep(dir) {
       const v = view.current;

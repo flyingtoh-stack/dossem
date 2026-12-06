@@ -85,7 +85,12 @@ export function BubblePop({ info, onApply, onRemove, onOpen, onClose }: { info: 
         : f.kind === 'footnote'
           ? `^[${f.note}]`
           : `{${f.text}}{>>${f.note}<<}`;
-  const apply = () => (onApply(build()), onClose());
+  const apply = () => {
+    // 새 링크인데 주소를 비워 두면 아무것도 바꾸지 않음
+    if ((f.kind === 'link' || f.kind === 'image') && !f.url.trim()) return onClose();
+    onApply(build());
+    onClose();
+  };
   const key = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') onClose();
     if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as KeyboardEvent).isComposing) {

@@ -597,6 +597,15 @@ export function App() {
     [place],
   );
 
+  // 사이드바·시트 목록에서 WebKit 자체 끌기(HTML 끌어 놓기)가 시작되지 않게 — 우리 끌어 옮기기만
+  useEffect(() => {
+    const f = (e: DragEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.(".lib, .list")) e.preventDefault();
+    };
+    document.addEventListener("dragstart", f);
+    return () => document.removeEventListener("dragstart", f);
+  }, []);
+
   // 웹 기본 오른쪽 클릭 메뉴(뒤로·새로고침·요소 검사)는 띄우지 않는다 — 입력칸만 맥 기본 메뉴
   useEffect(() => {
     const f = (e: MouseEvent) => {
@@ -1834,7 +1843,7 @@ export function App() {
       case "italic":
         return editor.current?.wrap(mk.italic);
       case "link":
-        return editor.current?.wrap("[", "](https://)");
+        return editor.current?.link();
       case "settings":
         return setSettings((x) => !x);
       case "checkUpdate":
@@ -3233,6 +3242,10 @@ export function App() {
           <div
             className={`toolbar${typing && prefs.autoHideToolbar ? " fade" : ""}`}
             data-tauri-drag-region
+            onMouseDown={(e) => {
+              // 단추를 눌러도 에디터의 초점과 고른 글이 그대로 남게 (맥에서 B·I·링크가 고른 글을 잃던 문제)
+              if ((e.target as HTMLElement).closest("button")) e.preventDefault();
+            }}
           >
             {panes < 2 && <span className="traffic-space" />}
             {tb("nav") && (
@@ -3358,7 +3371,7 @@ export function App() {
                 {tb("link") && (
                   <button
                     title="링크 (⌘K)"
-                    onClick={() => editor.current?.wrap("[", "](https://)")}
+                    onClick={() => editor.current?.link()}
                   >
                     <Ico name="link" />
                   </button>
@@ -3528,7 +3541,7 @@ export function App() {
                   { label: "하이라이트", run: w(mk.mark) },
                   { label: "지울 표시", run: w(mk.del) },
                   { label: "인라인 코멘트", run: w("++") },
-                  { label: "링크", key: "⌘K", run: w("[", "](https://)") },
+                  { label: "링크…", key: "⌘K", run: () => editor.current?.link() },
                   { label: "각주", run: w("^[", "]") },
                   { label: "마크업 목록…", key: "⌘9", run: () => act("markup") },
                   {},
