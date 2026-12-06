@@ -6,6 +6,8 @@ pub mod external;
 pub mod extras;
 pub mod filters;
 pub mod fonts;
+pub mod keywords;
+pub mod menu;
 pub mod ops;
 pub mod publish;
 pub mod styles;
@@ -458,6 +460,18 @@ async fn verify_account(app: tauri::AppHandle, id: String) -> R<String> {
     .map_err(|x| x.to_string())?
 }
 #[tauri::command]
+fn all_keywords(st: State<AppState>) -> R<Vec<keywords::KeywordUse>> {
+    st.all_keywords()
+}
+#[tauri::command]
+fn rename_keyword(st: State<AppState>, from: String, to: String) -> R<usize> {
+    st.rename_keyword(&from, &to)
+}
+#[tauri::command]
+fn delete_keyword(st: State<AppState>, name: String) -> R<usize> {
+    st.delete_keyword(&name)
+}
+#[tauri::command]
 fn ai_has_key() -> bool {
     ai::has_key(&publish::Keychain)
 }
@@ -528,7 +542,14 @@ pub fn run() {
                 .with_filter(|label| label == "main")
                 .build(),
         )
+        .on_menu_event(|app, ev| menu::on_event(app, ev.id().as_ref()))
         .setup(|app| {
+            // 맥 메뉴 막대 (우리말)
+            #[cfg(target_os = "macos")]
+            {
+                let m = menu::build(app.handle())?;
+                app.set_menu(m)?;
+            }
             let docs = app
                 .path()
                 .document_dir()
@@ -609,6 +630,9 @@ pub fn run() {
             print_page,
             open_previous_versions,
             publish_accounts,
+            all_keywords,
+            rename_keyword,
+            delete_keyword,
             ai_has_key,
             ai_set_key,
             ai_delete_key,

@@ -3,7 +3,7 @@ import { useEffect, useImperativeHandle, useRef, type Ref, type MouseEvent as RM
 import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { searchKeymap, search } from '@codemirror/search';
+import { searchKeymap, search, openSearchPanel } from '@codemirror/search';
 import { liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, selectionSpaces, type Highlight, type Fixed, type Stats, type Line } from './markup';
 import { codeHighlight, htmlHasFormatting, htmlToMarkdown, mathView, type MarkSet } from './rich';
 
@@ -38,6 +38,8 @@ export interface EditorHandle {
   /** 글에서 처음 나오는 것을 바꾸기 / 고르기 */
   replaceFirst(find: string, to: string): boolean;
   selectFirst(find: string): boolean;
+  /** 찾기·바꾸기 칸 열기 */
+  openFind(): void;
 }
 
 interface Props {
@@ -396,6 +398,10 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
       if (i < 0) return false;
       v.dispatch({ changes: { from: i, to: i + find.length, insert: to }, selection: { anchor: i, head: i + to.length }, scrollIntoView: true });
       return true;
+    },
+    openFind() {
+      const v = view.current;
+      if (v) openSearchPanel(v);
     },
     selectFirst(find) {
       const v = view.current;

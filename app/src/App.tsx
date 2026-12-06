@@ -9,6 +9,15 @@ import {
   type ReactNode,
 } from "react";
 import { DEFAULT_MARKS, type MarkSet } from "./rich";
+import {
+  KeywordManager,
+  HelpDialog,
+  ThemeSettings,
+  ToolbarSettings,
+  THEMES,
+  applyTheme,
+  type ThemeColors,
+} from "./Manage";
 import { WritingTools, ProofPanel, AiKeySettings } from "./Writing";
 import { beginDrag, dragJustEnded, type DropResult } from "./drag";
 import {
@@ -89,6 +98,10 @@ interface Prefs extends EditorPrefs {
   caret: number;
   autoHideToolbar: boolean;
   imagePreview: boolean;
+  themeName?: string;
+  customTheme?: ThemeColors | null;
+  /** 도구 막대에서 숨긴 단추 */
+  hiddenTools?: string[];
 }
 const DEFAULT_PREFS: Prefs = {
   highlight: "off",
@@ -121,6 +134,9 @@ const DEFAULT_PREFS: Prefs = {
   imagePreview: true,
   pasteMd: true,
   marks: DEFAULT_MARKS,
+  themeName: "default",
+  customTheme: null,
+  hiddenTools: [],
 };
 const FONTS = {
   serif: "'Noto Serif KR', 'AppleMyungjo', 'Nanum Myeongjo', serif",
@@ -181,6 +197,9 @@ export function App() {
   >("overview");
   /** 쓰기 도구 창 · 연결 열쇠가 있는지 (모르면 null) */
   const [aiOpen, setAiOpen] = useState(false);
+  /** 키워드 관리자 · 도움말(단축키만) 창 */
+  const [kwOpen, setKwOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState<null | "all" | "keys">(null);
   const [aiKey, setAiKey] = useState<boolean | null>(null);
   useEffect(() => {
     void api
@@ -367,7 +386,9 @@ export function App() {
   const [side, setSide] = useState<{ path: string; text: string } | null>(null);
   const sideEditor = useRef<EditorHandle>(null);
   /** 붙여 보기: 여러 시트를 한 화면에 */
-  const [glueDocs, setGlueDocs] = useState<{ path: string; text: string }[]>([]);
+  const [glueDocs, setGlueDocs] = useState<{ path: string; text: string }[]>(
+    [],
+  );
   const glueRefs = useRef(new Map<string, EditorHandle | null>());
   const flushAll = async () => {
     await editor.current?.flush();
@@ -408,7 +429,14 @@ export function App() {
 
   useEffect(() => {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
-    document.documentElement.dataset.theme = prefs.theme;
+    // 테마: 고른 테마 색이 있으면 그것, 없으면 밝게·어둡게·시스템 따라
+    const preset =
+      prefs.themeName === "custom"
+        ? (prefs.customTheme ?? null)
+        : (THEMES[prefs.themeName ?? ""]?.c ?? null);
+    const dark = applyTheme(preset);
+    document.documentElement.dataset.theme =
+      dark === null ? prefs.theme : dark ? "dark" : "light";
     document.documentElement.style.setProperty(
       "--font-size",
       `${prefs.fontSize}px`,
@@ -531,7 +559,8 @@ export function App() {
 
   /** 옆에 열기 (나눈 편집 화면) */
   const openSide = async (path: string) => {
-    if (current?.path === path) return say("이미 왼쪽 편집 화면에 열려 있습니다");
+    if (current?.path === path)
+      return say("이미 왼쪽 편집 화면에 열려 있습니다");
     await flushAll();
     try {
       const d = await api.loadSheet(path);
@@ -559,9 +588,16 @@ export function App() {
     await flushAll();
     const left = current.path;
     const right = side.path;
-    const [l, r] = await Promise.all([api.loadSheet(right), api.loadSheet(left)]);
+    const [l, r] = await Promise.all([
+      api.loadSheet(right),
+      api.loadSheet(left),
+    ]);
     setCurrent({ path: l.path, text: l.text });
-    setDocInfo({ id: l.info.id, created: l.info.created, modified: l.info.modified });
+    setDocInfo({
+      id: l.info.id,
+      created: l.info.created,
+      modified: l.info.modified,
+    });
     setSide({ path: r.path, text: r.text });
     try {
       localStorage.setItem("gb.side", r.path);
@@ -586,7 +622,9 @@ export function App() {
       titleBarStyle: "overlay",
       hiddenTitle: true,
     });
-    void w.once("tauri://error", (e) => say(`새 창을 열지 못했습니다: ${JSON.stringify(e.payload)}`));
+    void w.once("tauri://error", (e) =>
+      say(`새 창을 열지 못했습니다: ${JSON.stringify(e.payload)}`),
+    );
   };
 
   const goBack = () => {
@@ -1323,14 +1361,22 @@ export function App() {
       : path.slice(0, path.lastIndexOf("/"));
 
   /** 붙여 보기: 고른 시트(목록 순서) */
-  const glueKey = picked.length > 1 && place?.kind !== "trash" ? visibleRows.filter((r) => picked.includes(r.path)).map((r) => r.path).join("\n") : "";
+  const glueKey =
+    picked.length > 1 && place?.kind !== "trash"
+      ? visibleRows
+          .filter((r) => picked.includes(r.path))
+          .map((r) => r.path)
+          .join("\n")
+      : "";
   useEffect(() => {
     let off = false;
     void (async () => {
       if (!glueKey) {
         if (!glueRefs.current.size) return;
         // 붙여 보기를 끝낼 때: 남은 저장 → 지금 시트를 다시 읽어 옴
-        await Promise.all([...glueRefs.current.values()].map((h) => h?.flush()));
+        await Promise.all(
+          [...glueRefs.current.values()].map((h) => h?.flush()),
+        );
         if (off) return;
         glueRefs.current.clear();
         setGlueDocs([]);
@@ -1342,7 +1388,9 @@ export function App() {
       }
       await editor.current?.flush();
       await Promise.all([...glueRefs.current.values()].map((h) => h?.flush()));
-      const ds = await Promise.all(glueKey.split("\n").map((p) => api.loadSheet(p)));
+      const ds = await Promise.all(
+        glueKey.split("\n").map((p) => api.loadSheet(p)),
+      );
       if (!off) setGlueDocs(ds.map((d) => ({ path: d.path, text: d.text })));
     })();
     return () => {
@@ -1401,42 +1449,154 @@ export function App() {
       }
       if (!mod) return;
       const k = e.key.toLowerCase();
-      const hit = (f: () => void) => {
-        e.preventDefault();
-        f();
-      };
-      if (k === "=" || k === "+")
-        hit(() =>
-          setPrefs((p) => ({ ...p, fontSize: Math.min(30, p.fontSize + 1) })),
-        );
-      else if (k === "-")
-        hit(() =>
-          setPrefs((p) => ({ ...p, fontSize: Math.max(11, p.fontSize - 1) })),
-        );
-      else if (k === "0") hit(() => setPrefs((p) => ({ ...p, fontSize: 17 })));
-      else if (k === "1") hit(() => (setPanes(3), setHideUI(false)));
-      else if (k === "2") hit(() => (setPanes(2), setHideUI(false)));
-      else if (k === "3") hit(() => setPanes(1));
-      else if (k === "4") hit(() => setDash((d) => !d));
-      else if (k === ".") hit(() => setHideUI((h) => !h));
-      else if (k === "n" && !e.shiftKey) hit(() => void newSheet());
-      else if (k === "o" && e.shiftKey) hit(() => void openFiles());
-      else if (k === "o") hit(() => setPalette("open"));
-      else if (k === "f" && e.shiftKey) hit(() => setPalette("search"));
-      else if (k === "9") hit(() => setPalette("markup"));
-      else if (k === "e" && e.shiftKey) hit(() => setExportOpen(true));
-      else if (k === "b" && current) hit(() => editor.current?.wrap(mk.bold));
-      else if (k === "i" && current) hit(() => editor.current?.wrap(mk.italic));
-      else if (k === "k" && current)
-        hit(() => editor.current?.wrap("[", "](https://)"));
-      else if (k === ",") hit(() => setSettings((s) => !s));
-      else if (k === "j" && picked.length > 1) hit(() => void mergePicked());
-      else if (k === "[") hit(goBack);
-      else if (k === "]") hit(goFwd);
+      const id =
+        k === "=" || k === "+"
+          ? "zoomIn"
+          : k === "-"
+            ? "zoomOut"
+            : k === "0"
+              ? "zoomReset"
+              : k === "1"
+                ? "panes3"
+                : k === "2"
+                  ? "panes2"
+                  : k === "3"
+                    ? "panes1"
+                    : k === "4"
+                      ? "dash"
+                      : k === "."
+                        ? "hideUI"
+                        : k === "n" && !e.shiftKey
+                          ? "newSheet"
+                          : k === "o" && e.shiftKey
+                            ? "openFiles"
+                            : k === "o"
+                              ? "quickOpen"
+                              : k === "f" && e.shiftKey
+                                ? "search"
+                                : k === "9"
+                                  ? "markup"
+                                  : k === "e" && e.shiftKey
+                                    ? "export"
+                                    : k === "b" && current
+                                      ? "bold"
+                                      : k === "i" && current
+                                        ? "italic"
+                                        : k === "k" && current
+                                          ? "link"
+                                          : k === ","
+                                            ? "settings"
+                                            : k === "j" && picked.length > 1
+                                              ? "merge"
+                                              : k === "["
+                                                ? "back"
+                                                : k === "]"
+                                                  ? "fwd"
+                                                  : k === "?" ||
+                                                      (k === "/" && e.shiftKey)
+                                                    ? "help"
+                                                    : null;
+      if (!id) return;
+      e.preventDefault();
+      act(id);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   });
+
+  /** 메뉴·단축키가 하는 일 (같은 일이 0.3초 안에 두 번 오면 한 번만 — 맥 메뉴와 단축키가 함께 올 수 있음) */
+  const lastAct = useRef({ id: "", t: 0 });
+  const act = (id: string) => {
+    const now = performance.now();
+    if (lastAct.current.id === id && now - lastAct.current.t < 300) return;
+    lastAct.current = { id, t: now };
+    switch (id) {
+      case "zoomIn":
+        return setPrefs((p) => ({
+          ...p,
+          fontSize: Math.min(30, p.fontSize + 1),
+        }));
+      case "zoomOut":
+        return setPrefs((p) => ({
+          ...p,
+          fontSize: Math.max(11, p.fontSize - 1),
+        }));
+      case "zoomReset":
+        return setPrefs((p) => ({ ...p, fontSize: 17 }));
+      case "panes3":
+        return (setPanes(3), setHideUI(false));
+      case "panes2":
+        return (setPanes(2), setHideUI(false));
+      case "panes1":
+        return setPanes(1);
+      case "dash":
+        return setDash((d) => !d);
+      case "hideUI":
+        return setHideUI((h) => !h);
+      case "newSheet":
+        return void newSheet();
+      case "newGroup":
+        return newGroup();
+      case "newWindow":
+        return current ? void openWindow(current.path) : undefined;
+      case "openFiles":
+        return void openFiles();
+      case "quickOpen":
+        return setPalette("open");
+      case "search":
+        return setPalette("search");
+      case "find":
+        return editor.current?.openFind();
+      case "markup":
+        return setPalette("markup");
+      case "export":
+        return setExportOpen(true);
+      case "bold":
+        return editor.current?.wrap(mk.bold);
+      case "italic":
+        return editor.current?.wrap(mk.italic);
+      case "link":
+        return editor.current?.wrap("[", "](https://)");
+      case "settings":
+        return setSettings((x) => !x);
+      case "checkUpdate":
+        return setSettings(true);
+      case "merge":
+        return void mergePicked();
+      case "back":
+        return goBack();
+      case "fwd":
+        return goFwd();
+      case "ai":
+        return current ? setAiOpen((o) => !o) : undefined;
+      case "proof":
+        return (setDash(true), setDashTab("proof"));
+      case "keywords":
+        return setKwOpen(true);
+      case "help":
+        return setHelpOpen("all");
+      case "shortcuts":
+        return setHelpOpen("keys");
+      case "trash":
+        return void deleteSheets(
+          picked.length ? picked : current ? [current.path] : [],
+        );
+    }
+  };
+  // 맥 메뉴 막대에서 고른 것
+  const actRef = useRef(act);
+  actRef.current = act;
+  useEffect(() => {
+    if (!inTauri) return;
+    let off: (() => void) | undefined;
+    void import("@tauri-apps/api/event").then(({ listen }) =>
+      listen<string>("menu", (e) => actRef.current(e.payload)).then(
+        (f) => (off = f),
+      ),
+    );
+    return () => off?.();
+  }, []);
+  const tb = (id: string) => !(prefs.hiddenTools ?? []).includes(id);
 
   // 대시보드용: 문서 안 항목들
   const items = useMemo(() => {
@@ -2384,109 +2544,133 @@ export function App() {
         </section>
       )}
 
-      <main className={`edit${side && current && glueDocs.length < 2 ? " split" : ""}`}>
+      <main
+        className={`edit${side && current && glueDocs.length < 2 ? " split" : ""}`}
+      >
         {!hideUI && (
           <div
             className={`toolbar${typing && prefs.autoHideToolbar ? " fade" : ""}`}
             data-tauri-drag-region
           >
             {panes < 2 && <span className="traffic-space" />}
-            <span className="tgroup">
-              <button
-                title="뒤로 (⌘[)"
-                disabled={!back.current.length}
-                onClick={goBack}
-              >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+            {tb("nav") && (
+              <span className="tgroup">
+                <button
+                  title="뒤로 (⌘[)"
+                  disabled={!back.current.length}
+                  onClick={goBack}
                 >
-                  <path d="M12.5 4.5L7 10l5.5 5.5" />
-                </svg>
-              </button>
-              <button
-                title="앞으로 (⌘])"
-                disabled={!fwd.current.length}
-                onClick={goFwd}
-              >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M12.5 4.5L7 10l5.5 5.5" />
+                  </svg>
+                </button>
+                <button
+                  title="앞으로 (⌘])"
+                  disabled={!fwd.current.length}
+                  onClick={goFwd}
                 >
-                  <path d="M7.5 4.5L13 10l-5.5 5.5" />
-                </svg>
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M7.5 4.5L13 10l-5.5 5.5" />
+                  </svg>
+                </button>
+              </span>
+            )}
+            {tb("quick") && (
+              <button
+                className="tbtn"
+                title="빠르게 열기 (⌘O)"
+                onClick={() => setPalette("open")}
+              >
+                <Ico name="search" />
               </button>
-            </span>
-            <button
-              className="tbtn"
-              title="빠르게 열기 (⌘O)"
-              onClick={() => setPalette("open")}
-            >
-              <Ico name="search" />
-            </button>
+            )}
             <span className="grow" data-tauri-drag-region />
-            <button
-              className={`tbtn ai-btn${aiOpen ? " on" : ""}`}
-              title="쓰기 도구 — 다듬기·요약·이어 쓰기 (Claude)"
-              onClick={() => setAiOpen((o) => !o)}
-              disabled={!current || glueDocs.length > 1}
-            >
-              ✦
-            </button>
-            <span className="tgroup">
+            {tb("ai") && (
               <button
-                title="굵게 (⌘B)"
-                onClick={() => editor.current?.wrap(mk.bold)}
+                className={`tbtn ai-btn${aiOpen ? " on" : ""}`}
+                title="쓰기 도구 — 다듬기·요약·이어 쓰기 (Claude)"
+                onClick={() => setAiOpen((o) => !o)}
+                disabled={!current || glueDocs.length > 1}
               >
-                <b>B</b>
+                ✦
               </button>
-              <button
-                title="기울임 (⌘I)"
-                onClick={() => editor.current?.wrap(mk.italic)}
-              >
-                <i>I</i>
-              </button>
-              <button
-                title="링크 (⌘K)"
-                onClick={() => editor.current?.wrap("[", "](https://)")}
-              >
-                <Ico name="link" />
-              </button>
-              <button
-                title="마크업 목록 (⌘9)"
-                onClick={() => setPalette("markup")}
-                className="pilcrow"
-              >
-                ¶
-              </button>
-            </span>
-            <span className="tgroup">
-              <button
-                title="내보내기 (⇧⌘E)"
-                onClick={() => setExportOpen(true)}
-              >
-                <Ico name="share" />
-              </button>
-              <button
-                title="발행 (WordPress·Ghost·Micro.blog)"
-                onClick={() => setPublishOpen(true)}
-              >
-                <Ico name="publish" />
-              </button>
-            </span>
-            {!showDash && (
+            )}
+            {(tb("bold") || tb("italic") || tb("link") || tb("markup")) && (
+              <span className="tgroup">
+                {tb("bold") && (
+                  <button
+                    title="굵게 (⌘B)"
+                    onClick={() => editor.current?.wrap(mk.bold)}
+                  >
+                    <b>B</b>
+                  </button>
+                )}
+                {tb("italic") && (
+                  <button
+                    title="기울임 (⌘I)"
+                    onClick={() => editor.current?.wrap(mk.italic)}
+                  >
+                    <i>I</i>
+                  </button>
+                )}
+                {tb("link") && (
+                  <button
+                    title="링크 (⌘K)"
+                    onClick={() => editor.current?.wrap("[", "](https://)")}
+                  >
+                    <Ico name="link" />
+                  </button>
+                )}
+                {tb("markup") && (
+                  <button
+                    title="마크업 목록 (⌘9)"
+                    onClick={() => setPalette("markup")}
+                    className="pilcrow"
+                  >
+                    ¶
+                  </button>
+                )}
+              </span>
+            )}
+            {(tb("export") || tb("publish")) && (
+              <span className="tgroup">
+                {tb("export") && (
+                  <button
+                    title="내보내기 (⇧⌘E)"
+                    onClick={() => setExportOpen(true)}
+                  >
+                    <Ico name="share" />
+                  </button>
+                )}
+                {tb("publish") && (
+                  <button
+                    title="발행 (WordPress·Ghost·Micro.blog)"
+                    onClick={() => setPublishOpen(true)}
+                  >
+                    <Ico name="publish" />
+                  </button>
+                )}
+              </span>
+            )}
+            {!showDash && tb("dash") && (
               <button
                 className="tbtn"
                 title="대시보드 (⌘4)"
@@ -2555,58 +2739,70 @@ export function App() {
             )}
             {isFile && <div className="file-bar">📄 {current.path}</div>}
             <div className="ed-row">
-            <Editor
-              key={current.path}
-              path={current.path}
-              text={current.text}
-              prefs={prefs}
-              onSave={save}
-              onStats={(s, l, t) => {
-                setStats(s);
-                setLines(l);
-                setDocText(t);
-              }}
-              onCursor={setCursor}
-              imageSrc={imageSrc}
-              onOpenUrl={(u) => void openLink(u)}
-              onPasteImage={pasteImage}
-              focusOnOpen={() => {
-                const f = !listFocusOpen.current;
-                listFocusOpen.current = false;
-                return f;
-              }}
-              onSelection={setHasSel}
-              onSelectionText={(s) => setSelStats(s ? statsOf(s) : null)}
-              onTyping={() => setTyping(true)}
-              handle={editor}
-            />
-            {side && (
-              <div className="ed-side">
-                <div className="side-head">
-                  <span className="nm">{rows.find((r) => r.path === side.path)?.title || side.text.split("\n")[0].replace(/^#+\s*/, "") || "(빈 시트)"}</span>
-                  <button title="왼쪽과 바꾸기" onClick={() => void swapSide()}>
-                    ⇄
-                  </button>
-                  <button title="나눈 화면 닫기" onClick={() => void sideEditor.current?.flush().then(closeSide)}>
-                    ✕
-                  </button>
+              <Editor
+                key={current.path}
+                path={current.path}
+                text={current.text}
+                prefs={prefs}
+                onSave={save}
+                onStats={(s, l, t) => {
+                  setStats(s);
+                  setLines(l);
+                  setDocText(t);
+                }}
+                onCursor={setCursor}
+                imageSrc={imageSrc}
+                onOpenUrl={(u) => void openLink(u)}
+                onPasteImage={pasteImage}
+                focusOnOpen={() => {
+                  const f = !listFocusOpen.current;
+                  listFocusOpen.current = false;
+                  return f;
+                }}
+                onSelection={setHasSel}
+                onSelectionText={(s) => setSelStats(s ? statsOf(s) : null)}
+                onTyping={() => setTyping(true)}
+                handle={editor}
+              />
+              {side && (
+                <div className="ed-side">
+                  <div className="side-head">
+                    <span className="nm">
+                      {rows.find((r) => r.path === side.path)?.title ||
+                        side.text.split("\n")[0].replace(/^#+\s*/, "") ||
+                        "(빈 시트)"}
+                    </span>
+                    <button
+                      title="왼쪽과 바꾸기"
+                      onClick={() => void swapSide()}
+                    >
+                      ⇄
+                    </button>
+                    <button
+                      title="나눈 화면 닫기"
+                      onClick={() =>
+                        void sideEditor.current?.flush().then(closeSide)
+                      }
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <Editor
+                    key={`side:${side.path}`}
+                    path={side.path}
+                    text={side.text}
+                    prefs={prefs}
+                    onSave={save}
+                    onStats={() => {}}
+                    onCursor={() => {}}
+                    imageSrc={imageSrc}
+                    onOpenUrl={(u) => void openLink(u)}
+                    onPasteImage={pasteImage}
+                    focusOnOpen={() => false}
+                    handle={sideEditor}
+                  />
                 </div>
-                <Editor
-                  key={`side:${side.path}`}
-                  path={side.path}
-                  text={side.text}
-                  prefs={prefs}
-                  onSave={save}
-                  onStats={() => {}}
-                  onCursor={() => {}}
-                  imageSrc={imageSrc}
-                  onOpenUrl={(u) => void openLink(u)}
-                  onPasteImage={pasteImage}
-                  focusOnOpen={() => false}
-                  handle={sideEditor}
-                />
-              </div>
-            )}
+              )}
             </div>
             {hasSel && !hideUI && (
               <div
@@ -3236,6 +3432,31 @@ export function App() {
               />{" "}
               본문 그림 미리보기
             </label>
+            <h3>테마</h3>
+            <ThemeSettings
+              name={prefs.themeName ?? "default"}
+              custom={prefs.customTheme ?? null}
+              onChange={(themeName, customTheme) =>
+                setPrefs({ ...prefs, themeName, customTheme })
+              }
+            />
+            <h3>도구 막대 (보일 단추)</h3>
+            <ToolbarSettings
+              hidden={prefs.hiddenTools ?? []}
+              onChange={(hiddenTools) => setPrefs({ ...prefs, hiddenTools })}
+            />
+            <h3>관리 · 도움말</h3>
+            <div className="row-btns left">
+              <button onClick={() => (setSettings(false), setKwOpen(true))}>
+                키워드 관리…
+              </button>
+              <button onClick={() => (setSettings(false), setHelpOpen("all"))}>
+                도움말
+              </button>
+              <button onClick={() => (setSettings(false), setHelpOpen("keys"))}>
+                단축키 목록
+              </button>
+            </div>
             <h3>마크업</h3>
             <div className="mk-grid">
               {(
@@ -3251,7 +3472,10 @@ export function App() {
                   <select
                     value={mk[key]}
                     onChange={(e) =>
-                      setPrefs({ ...prefs, marks: { ...mk, [key]: e.target.value } })
+                      setPrefs({
+                        ...prefs,
+                        marks: { ...mk, [key]: e.target.value },
+                      })
                     }
                   >
                     {opts.map((o) => (
@@ -3264,13 +3488,17 @@ export function App() {
               ))}
             </div>
             <p className="hint small">
-              두 가지 표시 모두 알아봅니다. 고른 것은 B·I 단추·⌘B·⌘I·마크업 막대가 넣는 표시입니다. 수식은 $…$ · $$…$$, 코드 강조는 ```언어 (js·ts·python·rust·css·html·json·java·c·cpp·go).
+              두 가지 표시 모두 알아봅니다. 고른 것은 B·I 단추·⌘B·⌘I·마크업
+              막대가 넣는 표시입니다. 수식은 $…$ · $$…$$, 코드 강조는 ```언어
+              (js·ts·python·rust·css·html·json·java·c·cpp·go).
             </p>
             <label>
               <input
                 type="checkbox"
                 checked={prefs.pasteMd !== false}
-                onChange={(e) => setPrefs({ ...prefs, pasteMd: e.target.checked })}
+                onChange={(e) =>
+                  setPrefs({ ...prefs, pasteMd: e.target.checked })
+                }
               />{" "}
               서식 있는 글(웹·워드)을 붙여 넣으면 마크다운으로 바꾸기
             </label>
@@ -3540,8 +3768,12 @@ export function App() {
               return (
                 <>
                   <button onClick={go(() => open(r.path))}>열기</button>
-                  <button onClick={go(() => openSide(r.path))}>옆에 열기 (⌥클릭)</button>
-                  <button onClick={go(() => openWindow(r.path))}>새 창에서 열기</button>
+                  <button onClick={go(() => openSide(r.path))}>
+                    옆에 열기 (⌥클릭)
+                  </button>
+                  <button onClick={go(() => openWindow(r.path))}>
+                    새 창에서 열기
+                  </button>
                   <button onClick={go(() => duplicateSheet(r.path))}>
                     복제
                   </button>
@@ -3618,6 +3850,20 @@ export function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {kwOpen && (
+        <KeywordManager
+          onClose={() => setKwOpen(false)}
+          onChanged={() => void reloadRows()}
+          say={say}
+        />
+      )}
+      {helpOpen && (
+        <HelpDialog
+          keysOnly={helpOpen === "keys"}
+          onClose={() => setHelpOpen(null)}
+        />
       )}
 
       {groupDlg && (

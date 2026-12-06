@@ -187,6 +187,10 @@ export interface Api {
   moveSheet(path: string, group: string): Promise<string>;
   /** 쓰기 도구: 연결 열쇠(키체인) */
   aiHasKey(): Promise<boolean>;
+  /** 키워드 관리자 */
+  allKeywords(): Promise<{ name: string; count: number }[]>;
+  renameKeyword(from: string, to: string): Promise<number>;
+  deleteKeyword(name: string): Promise<number>;
   aiSetKey(key: string): Promise<void>;
   aiDeleteKey(): Promise<void>;
   aiTool(kind: AiKind, text: string, instruction?: string): Promise<string>;
@@ -380,6 +384,9 @@ const tauriApi: Api = {
   restoreSheet: (path) => invoke("restore_sheet", { path }),
   moveSheet: (path, group) => invoke("move_sheet", { path, group }),
   aiHasKey: () => invoke("ai_has_key"),
+  allKeywords: () => invoke("all_keywords"),
+  renameKeyword: (from, to) => invoke("rename_keyword", { from, to }),
+  deleteKeyword: (name) => invoke("delete_keyword", { name }),
   aiSetKey: (key) => invoke("ai_set_key", { key }),
   aiDeleteKey: () => invoke("ai_delete_key"),
   aiTool: (kind, text, instruction) => invoke("ai_tool", { req: { kind, text, instruction: instruction ?? "" } }),
@@ -749,6 +756,29 @@ function memoryApi(): Api {
       return p;
     },
     aiHasKey: async () => false,
+    allKeywords: async () => {
+      const m = new Map<string, number>();
+      for (const s of sheets.values()) if (s.group !== tree.trash) for (const k of s.keywords) m.set(k, (m.get(k) ?? 0) + 1);
+      return [...m].map(([name, count]) => ({ name, count }));
+    },
+    renameKeyword: async (from, to) => {
+      let n = 0;
+      for (const s of sheets.values())
+        if (s.keywords.includes(from)) {
+          s.keywords = [...new Set(s.keywords.map((k) => (k === from ? to.trim() : k)))];
+          n++;
+        }
+      return n;
+    },
+    deleteKeyword: async (name) => {
+      let n = 0;
+      for (const s of sheets.values())
+        if (s.keywords.includes(name)) {
+          s.keywords = s.keywords.filter((k) => k !== name);
+          n++;
+        }
+      return n;
+    },
     aiSetKey: async () => {
       throw new Error("미리보기에서는 연결 열쇠를 저장할 수 없습니다");
     },
