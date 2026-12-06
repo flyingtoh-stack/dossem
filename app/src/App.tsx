@@ -17,6 +17,7 @@ import {
   THEMES,
   BackupDialog,
   FontPop,
+  ParaMenu,
   applyTheme,
   type ThemeColors,
 } from "./Manage";
@@ -133,7 +134,14 @@ interface Prefs extends EditorPrefs {
   vibrant?: boolean;
   /** 타자기 모드 끔 (켜면 강조·고정 스크롤 설정대로) */
   typewriterOff?: boolean;
+  /** 제목 크기 (Ulysses 테마의 S~4XL) */
+  headingSize?: HeadingSize;
+  /** 제목 글꼴 (비우면 본문과 같게) */
+  headingFont?: string;
 }
+type HeadingSize = "S" | "M" | "L" | "XL" | "2XL" | "3XL" | "4XL";
+/** 제목 1 크기 배수 (2·3·4~6 단계는 차례로 작게) */
+const HEADING_SCALE: Record<HeadingSize, number> = { S: 1.1, M: 1.25, L: 1.4, XL: 1.55, "2XL": 1.75, "3XL": 2.0, "4XL": 2.3 };
 const DEFAULT_PREFS: Prefs = {
   highlight: "off",
   marker: false,
@@ -274,6 +282,29 @@ export function App() {
   );
   const [settings, setSettings] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  /** 내보내기: 간단(Ulysses식, 기본) ↔ 고급 */
+  const [exAdv, setExAdv] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("gb.exAdv") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setExAdvKeep = (v: boolean) => {
+    setExAdv(v);
+    try {
+      localStorage.setItem("gb.exAdv", v ? "1" : "0");
+    } catch {
+      /* 저장소 못 씀 */
+    }
+  };
+  const [exMore, setExMore] = useState(false);
+  /** 공유: 임시로 내보낸 파일·공유 대상·열 앱 */
+  const [share, setShare] = useState<null | { path: string; targets: { id: number; title: string }[]; apps: { name: string; path: string }[] }>(null);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [openWithOpen, setOpenWithOpen] = useState(false);
+  const [exStylePop, setExStylePop] = useState(false);
+  const [pvDark, setPvDark] = useState(false);
   /** 내보내기 창 위 발행 계정 탭 */
   const [pubAccounts, setPubAccounts] = useState<{ id: string; name: string }[]>([]);
   const [publishAccount, setPublishAccount] = useState<string | undefined>(undefined);
@@ -353,6 +384,8 @@ export function App() {
     node: TreeNode;
   }>(null);
   const [selStats, setSelStats] = useState<Stats | null>(null);
+  /** ¶ 문단 메뉴 (열린 자리) */
+  const [paraMenu, setParaMenu] = useState<{ x: number; y: number } | null>(null);
   /** 수정 모드 (고친 곳 표시) */
   const [revision, setRevision] = useState(false);
   /** 위쪽 카운터를 누르면 뜨는 통계 창 (Ulysses) */
@@ -561,6 +594,16 @@ export function App() {
       "--para-space",
       `${prefs.paraSpace}em`,
     );
+    {
+      // 제목 크기·글꼴 (Ulysses: 테마에서 제목 크기 S~4XL)
+      const f = HEADING_SCALE[prefs.headingSize ?? "XL"];
+      const st = document.documentElement.style;
+      st.setProperty("--h1", `${f}em`);
+      st.setProperty("--h2", `${(1 + (f - 1) * 0.6).toFixed(3)}em`);
+      st.setProperty("--h3", `${(1 + (f - 1) * 0.35).toFixed(3)}em`);
+      st.setProperty("--h4", `${(1 + (f - 1) * 0.2).toFixed(3)}em`);
+      st.setProperty("--heading-font", prefs.headingFont ? fontCss(prefs.headingFont) : "inherit");
+    }
     document.documentElement.style.setProperty("--indent", `${prefs.indent}em`);
     document.documentElement.style.setProperty("--caret", `${prefs.caret}px`);
   }, [prefs]);
@@ -1423,6 +1466,12 @@ export function App() {
     return () => off?.();
   }, []);
 
+  /** 내보내기 미리보기 대상 */
+  const exTarget = () => {
+    const paths = exScope === "sheet" && current ? [current.path] : rows.slice(0, 3).map((r) => r.path);
+    const title = exScope === "sheet" && current ? (rows.find((r) => r.path === current.path)?.title ?? "글") : (place?.name ?? "글");
+    return { paths, title, more: exScope === "group" && rows.length > 3 };
+  };
   const doExport = async (
     format: "md" | "txt" | "html" | "pdf" | "docx" | "epub" | "rtf" | "textpack",
     scope: "sheet" | "group",
@@ -1925,7 +1974,7 @@ export function App() {
         say("표 안에 커서를 두고 쓰세요");
       return;
     }
-    if (["h1", "h2", "h3", "quote", "ul", "ol", "cblock"].includes(m.key))
+    if (["h1", "h2", "h3", "h4", "h5", "h6", "quote", "ul", "ol", "cblock"].includes(m.key))
       return editor.current.lineFormat(m.before);
     if (m.key === "strong") return editor.current.wrap(mk.bold);
     if (m.key === "em") return editor.current.wrap(mk.italic);
@@ -3394,8 +3443,11 @@ export function App() {
                 )}
                 {tb("markup") && (
                   <button
-                    title="마크업 목록 (⌘9)"
-                    onClick={() => setPalette("markup")}
+                    title="문단 서식 — 제목·목록·인용 (전체 마크업 목록은 ⌘9)"
+                    onClick={(e) => {
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setParaMenu((m) => (m ? null : { x: r.left, y: r.bottom + 6 }));
+                    }}
                     className="pilcrow"
                   >
                     ¶
@@ -4632,9 +4684,171 @@ export function App() {
 
       {exportOpen && (
         <div className="overlay" onMouseDown={() => setExportOpen(false)}>
+          {!exAdv ? (
+          <div className={`panel export-simple${pvDark ? " pv-dark" : ""}`} onMouseDown={(e) => (e.stopPropagation(), setExMore(false), setExStylePop(false))} role="dialog" aria-label="내보내기">
+            <div className="exs-top">
+              <button className={`exs-round${pvDark ? " on" : ""}`} title="미리보기 배경 밝게·어둡게" onClick={() => setPvDark((x) => !x)}>
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                  <circle cx="10" cy="10" r="3.4" />
+                  <path d="M10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4M14.4 14.4l1.4 1.4M4.2 15.8l1.4-1.4M14.4 5.6l1.4-1.4" />
+                </svg>
+              </button>
+              <span className="grow" />
+              <label className="exs-format" title="내보낼 형식">
+                <select value={exFormat} onChange={(e) => setExFormat(e.target.value as typeof exFormat)}>
+                  <option value="pdf">PDF</option>
+                  <option value="docx">Word</option>
+                  <option value="epub">ePub</option>
+                  <option value="rtf">RTF</option>
+                  <option value="html">HTML</option>
+                  <option value="md">Markdown</option>
+                  <option value="textpack">TextBundle</option>
+                  <option value="txt">텍스트</option>
+                </select>
+                <span aria-hidden>⇕</span>
+              </label>
+              <span className="grow" />
+              <button className="exs-adv" title="고급: 범위·스타일 목록·표지·발행 탭" onClick={() => setExAdvKeep(true)}>
+                고급
+              </button>
+              <span className="exs-more-wrap" onMouseDown={(e) => e.stopPropagation()}>
+                <button
+                  className="exs-round"
+                  title="더 보기 · 공유"
+                  onClick={() => {
+                    setExStylePop(false);
+                    setOpenWithOpen(false);
+                    const open = !exMore;
+                    setExMore(open);
+                    if (!open || exFormat === "pdf") return setShare(null);
+                    // 공유하려면 파일이 있어야 하므로 임시로 내보내 둔다
+                    const t = exTarget();
+                    const paths = exScope === "sheet" && current ? [current.path] : rows.map((r) => r.path);
+                    if (!paths.length) return;
+                    setShareBusy(true);
+                    void api
+                      .exportTemp(paths, exFormat, t.title, styleId, author, exFormat === "epub" ? cover : undefined)
+                      .then(async (path) => {
+                        const [targets, apps] = await Promise.all([api.shareTargets(path).catch(() => []), api.openWithApps(path).catch(() => [])]);
+                        setShare({ path, targets, apps });
+                      })
+                      .catch((e) => say(`공유할 파일을 만들지 못했습니다: ${e}`))
+                      .finally(() => setShareBusy(false));
+                  }}
+                >
+                  •••
+                </button>
+                {exMore && (
+                  <div className="menu-list pop exs-more">
+                    {exFormat === "pdf" ? (
+                      <>
+                        <button onClick={() => (setExMore(false), void doExport("pdf", exScope), say("인쇄 창 왼쪽 아래 ‘PDF ▾’에서 미리보기로 열기·메일·메시지·AirDrop으로 보낼 수 있습니다"))}>
+                          공유… (인쇄 창 ‘PDF ▾’에서)
+                        </button>
+                        <div className="ctx-sep" />
+                      </>
+                    ) : shareBusy ? (
+                      <>
+                        <div className="ctx-label">공유 준비 중…</div>
+                        <div className="ctx-sep" />
+                      </>
+                    ) : (
+                      share && (
+                        <>
+                          {exFormat === "epub" && (
+                            <button onClick={() => (setExMore(false), void api.openWith(share.path, "Books").catch((e) => say(String(e))))}>도서에서 열기</button>
+                          )}
+                          <button onClick={() => (setExMore(false), void api.openPath(share.path).catch((e) => say(String(e))))}>기본 앱으로 열기</button>
+                          {share.apps.length > 0 && (
+                            <div className="exs-sub-wrap">
+                              <button className={openWithOpen ? "on" : ""} onMouseEnter={() => setOpenWithOpen(true)} onClick={() => setOpenWithOpen((x) => !x)}>
+                                <span className="grow-l">다음으로 열기</span>›
+                              </button>
+                              {openWithOpen && (
+                                <div className="menu-list pop exs-sub">
+                                  {share.apps.map((a) => (
+                                    <button key={a.path} onClick={() => (setExMore(false), void api.openWith(share.path, a.path).catch((e) => say(String(e))))}>
+                                      {a.name}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          {share.targets.length > 0 && <div className="ctx-sep" />}
+                          {share.targets.map((t) => (
+                            <button key={t.id} onMouseEnter={() => setOpenWithOpen(false)} onClick={() => (setExMore(false), void api.sharePerform(share.path, t.id).catch((e) => say(String(e))))}>
+                              {t.title}
+                            </button>
+                          ))}
+                          <div className="ctx-sep" />
+                          <button onMouseEnter={() => setOpenWithOpen(false)} onClick={() => (setExMore(false), void api.shareMail(share.path).catch((e) => say(String(e))))}>Mail에 첨부…</button>
+                          <div className="ctx-sep" />
+                        </>
+                      )
+                    )}
+                    <div className="ctx-label">무엇을</div>
+                    <button disabled={!current} onClick={() => (setExScope("sheet"), setExMore(false))}>
+                      <span className="ck">{exScope === "sheet" ? "✓" : ""}</span>이 시트
+                    </button>
+                    <button onClick={() => (setExScope("group"), setExMore(false))}>
+                      <span className="ck">{exScope === "group" ? "✓" : ""}</span>‘{place?.name ?? ""}’ 전체 ({rows.length}개)
+                    </button>
+                    <div className="ctx-sep" />
+                    <button onClick={() => (setExMore(false), void copyAs("rich", exScope))}>서식 있는 글로 복사</button>
+                    <button onClick={() => (setExMore(false), void copyAs("md", exScope))}>마크다운으로 복사</button>
+                    <button onClick={() => (setExMore(false), void copyAs("html", exScope))}>HTML로 복사</button>
+                    <div className="ctx-sep" />
+                    {pubAccounts.map((a) => (
+                      <button key={a.id} onClick={() => (setExMore(false), setExportOpen(false), setPublishAccount(a.id), setPublishOpen(true))}>
+                        {a.name}에 발행…
+                      </button>
+                    ))}
+                    <button onClick={() => (setExMore(false), setExportOpen(false), setSTab("accounts"), setSettings(true))}>발행 계정 추가…</button>
+                    <div className="ctx-sep" />
+                    <button onClick={() => (setExMore(false), setExportOpen(false))}>닫기 (esc)</button>
+                  </div>
+                )}
+              </span>
+              <button className="primary exs-go" disabled={exScope === "sheet" && !current} onClick={() => void doExport(exFormat, exScope)}>
+                내보내기
+              </button>
+            </div>
+            {["pdf", "docx", "epub", "rtf", "html"].includes(exFormat) && (
+              <div className="exs-style-wrap" onMouseDown={(e) => e.stopPropagation()}>
+                <button className="exs-style" title="스타일 바꾸기" onClick={() => (setExStylePop((x) => !x), setExMore(false))}>
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5">
+                    <circle cx="10" cy="10" r="2.6" />
+                    <path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M4.7 15.3l1.6-1.6M13.7 6.3l1.6-1.6" />
+                  </svg>
+                  {styles.find((x) => x.id === styleId)?.name ?? "스타일"} · {styles.find((x) => x.id === styleId)?.paper ?? "A4"}
+                </button>
+                {exStylePop && (
+                  <div className="menu-list pop exs-styles">
+                    {styles.map((st) => (
+                      <button key={st.id} onClick={() => (pickStyle(st.id), setExStylePop(false))}>
+                        <span className="ck">{styleId === st.id ? "✓" : ""}</span>
+                        {st.name}
+                        {st.builtin ? "" : " ★"}
+                      </button>
+                    ))}
+                    <div className="ctx-sep" />
+                    <button onClick={() => (setExStylePop(false), setStyleEdit(styles.find((x) => x.id === styleId) ?? styles[0] ?? null))}>스타일 편집…</button>
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="exs-preview">
+              <ExportPreview key={`s-${exFormat}-${exScope}`} format={exFormat} styleId={styleId} author={author} target={exTarget} />
+            </div>
+          </div>
+          ) : (
           <div className="panel export-panel" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="내보내기">
             <div className="ex-head">
               <h2>내보내기</h2>
+              <button className="ex-simple-btn" title="간단한 화면으로 (Ulysses식)" onClick={() => setExAdvKeep(false)}>
+                간단히
+              </button>
               <div className="ex-formats" role="tablist">
                 {(
                   [
@@ -4785,11 +4999,7 @@ export function App() {
                   format={exFormat}
                   styleId={styleId}
                   author={author}
-                  target={() => {
-                    const paths = exScope === "sheet" && current ? [current.path] : rows.slice(0, 3).map((r) => r.path);
-                    const title = exScope === "sheet" && current ? (rows.find((r) => r.path === current.path)?.title ?? "글") : (place?.name ?? "글");
-                    return { paths, title, more: exScope === "group" && rows.length > 3 };
-                  }}
+                  target={exTarget}
                 />
               </div>
             </div>
@@ -4811,6 +5021,7 @@ export function App() {
               </button>
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -5154,6 +5365,31 @@ export function App() {
           say={say}
         />
       )}
+      {paraMenu && (
+        <ParaMenu
+          x={paraMenu.x}
+          y={paraMenu.y}
+          current={(() => {
+            const t = editor.current?.currentLine() ?? "";
+            const h = /^(#{1,6})(?!#)/.exec(t);
+            if (h) return `h${h[1].length}`;
+            if (/^\s*[-*+] /.test(t)) return "ul";
+            if (/^\s*\d+\. /.test(t)) return "ol";
+            if (/^> /.test(t)) return "quote";
+            return "";
+          })()}
+          extras={[
+            ...MARKUPS.filter((m) => !["h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "quote"].includes(m.key)).map((m) => ({ key: m.key, title: m.title })),
+            { key: "palette", title: "마크업 목록 전체… (⌘9)" },
+          ]}
+          onPick={(k) => {
+            setParaMenu(null);
+            if (k === "palette") return setPalette("markup");
+            applyMarkup(k);
+          }}
+          onClose={() => setParaMenu(null)}
+        />
+      )}
       {fontPop !== null && (
         <FontPop
           x={fontPop}
@@ -5161,9 +5397,11 @@ export function App() {
           size={prefs.fontSize}
           lineHeight={prefs.lineHeight}
           lineWidth={prefs.lineWidth}
+          headingSize={prefs.headingSize ?? "XL"}
+          headingFont={prefs.headingFont ?? ""}
           fonts={sysFonts}
           fontCss={fontCss}
-          onChange={(p) => setPrefs((old) => ({ ...old, ...p }))}
+          onChange={(p) => setPrefs((old) => ({ ...old, ...p }) as Prefs)}
           onClose={() => setFontPop(null)}
         />
       )}

@@ -246,16 +246,9 @@ export function liveMarkup(onStats: (s: Stats | null, lines: Line[], text: strin
     },
     { decorations: (v) => v.decorations },
   );
-  // 조합이 끝나면 바로 다시 해석 (맥 한글 입력기는 마지막 글자를 조합 중으로 붙잡아 둔다)
-  const afterCompose = EditorView.domEventHandlers({
-    compositionend(_e, view) {
-      setTimeout(() => {
-        if (!view.composing) reparseNow(view);
-      }, 0);
-      return false;
-    },
-  });
-  return [linesStore, plugin, afterCompose];
+  // 조합이 끝난 바로 그때 에디터를 바꾸면(맥 한글: 다음 글자 조합이 곧바로 시작) 위치가 어긋나
+  // "Invalid position" 오류가 났다(0.20.2) → 조합 끝 직후에는 손대지 않고, 다음 갱신 때 미뤄 둔 해석을 한다.
+  return [linesStore, plugin];
 }
 
 /** 지금 글을 다시 해석해 꾸밈을 새로 (도구 막대 마크업 뒤 등) */

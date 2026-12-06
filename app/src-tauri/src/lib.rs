@@ -11,6 +11,7 @@ pub mod keywords;
 pub mod menu;
 pub mod ops;
 pub mod publish;
+mod share;
 pub mod styles;
 pub mod transfer;
 pub mod updater;
@@ -166,6 +167,50 @@ fn trash_file(st: State<AppState>, path: String) -> R<String> {
 #[tauri::command]
 fn open_file(st: State<AppState>, path: String) -> R<String> {
     st.open_file(&path)
+}
+/// 공유용 임시 내보내기 → 파일 경로
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn export_temp(
+    app: tauri::AppHandle,
+    st: State<AppState>,
+    paths: Vec<String>,
+    format: String,
+    title: String,
+    style: Option<String>,
+    author: Option<String>,
+    cover: Option<String>,
+) -> R<String> {
+    st.export_temp(
+        &app.path().app_cache_dir().map_err(|x| x.to_string())?,
+        &paths,
+        &format,
+        &title,
+        style.as_deref().unwrap_or(""),
+        author.as_deref().unwrap_or(""),
+        cover.as_deref().filter(|c| !c.is_empty()),
+    )
+}
+// 공유: 맥 AppKit은 주 스레드에서 — 동기 명령은 주 스레드에서 돈다
+#[tauri::command]
+fn share_targets(path: String) -> Vec<share::ShareTarget> {
+    share::targets(&path)
+}
+#[tauri::command]
+fn share_perform(path: String, id: usize) -> R<()> {
+    share::perform(&path, id)
+}
+#[tauri::command]
+fn share_mail(path: String) -> R<()> {
+    share::mail(&path)
+}
+#[tauri::command]
+fn open_with_apps(path: String) -> Vec<share::OpenApp> {
+    share::apps(&path)
+}
+#[tauri::command]
+fn open_with(path: String, app: String) -> R<()> {
+    share::open_with(&path, &app)
 }
 #[tauri::command]
 fn close_file(st: State<AppState>, path: String) -> R<()> {
@@ -688,6 +733,12 @@ pub fn run() {
             trash_file,
             open_file,
             close_file,
+            export_temp,
+            share_targets,
+            share_perform,
+            share_mail,
+            open_with_apps,
+            open_with,
             opened_rows,
             import_to_inbox,
             list_filters,

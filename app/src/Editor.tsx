@@ -506,9 +506,10 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
       const sel = st.selection.main;
       const a = st.doc.lineAt(sel.from).number;
       const z = st.doc.lineAt(sel.to).number;
-      const head = /^(#{1,6} |> |[-*+] |\d+\. |%% )/;
+      const head = /^(#{1,6} ?(?=[^#])|#{1,6} ?$|> |[-*+] |\d+\. |%% )/;
       const first = st.doc.line(a).text.match(head)?.[0] ?? '';
-      const same = first === prefix || (/^\d+\. $/.test(prefix) && /^\d+\. $/.test(first));
+      // `##제목`(빈칸 없음)도 같은 제목으로 보고 풀기
+      const same = first.trim() === prefix.trim() || (/^\d+\. $/.test(prefix) && /^\d+\. $/.test(first));
       const changes = [];
       let n = 1;
       for (let i = a; i <= z; i++) {

@@ -244,6 +244,12 @@ fn to_markdown(src: &str) -> String {
             | BlockKind::Empty => out.push(line.to_string()),
             BlockKind::Toc => out.push("[[_TOC_]]".to_string()),
             BlockKind::TableSep => out.push(line.to_string()),
+            // 제목은 `## 제목`처럼 빈칸을 넣어 (다른 앱에서도 제목으로 읽히게)
+            BlockKind::Heading { level } => out.push(format!(
+                "{} {}",
+                "#".repeat(level as usize),
+                inline_plain(body, true, &mut notes)
+            )),
             _ => {
                 let prefix = &src[b.start..b.content_start];
                 out.push(format!("{prefix}{}", inline_plain(body, true, &mut notes)));
@@ -593,6 +599,15 @@ mod tests {
             title: "제목",
             css: None,
         }
+    }
+
+    #[test]
+    fn headings_without_space() {
+        let h = to_html("#제목 하나\n##둘");
+        assert!(h.contains("<h1") && h.contains("제목 하나</h1>"), "{h}");
+        assert!(h.contains("<h2") && h.contains("둘</h2>"), "{h}");
+        let m = export(&["##둘"], Format::Markdown, &opt());
+        assert!(m.starts_with("## 둘"), "{m}");
     }
 
     #[test]
