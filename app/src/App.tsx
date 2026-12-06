@@ -272,6 +272,15 @@ export function App() {
   const mk: MarkSet = { ...DEFAULT_MARKS, ...prefs.marks };
   const [filter, setFilter] = useState("");
   const [filterOn, setFilterOn] = useState(false);
+  /** 목록 안 찾기 범위 (Ulysses: 전체 ▾) */
+  const [filterScope, setFilterScope] = useState<"all" | "title" | "text" | "keywords">("all");
+  /** 목록 안 키워드 거르기 (꼬리표 단추) */
+  const [filterKw, setFilterKw] = useState<string | null>(null);
+  const [kwPop, setKwPop] = useState(false);
+  /** 본문까지 찾은 결과 (경로) */
+  const [textHits, setTextHits] = useState<Set<string> | null>(null);
+  /** 목록 빈 곳 오른쪽 클릭 메뉴 (새 시트·정렬) */
+  const [listCtx, setListCtx] = useState<{ x: number; y: number } | null>(null);
   const [toast, setToast] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -1411,13 +1420,21 @@ export function App() {
   const sortRev = !!(place && sort[`rev:${place.path}`]);
   const visibleRows = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    const list = q
-      ? rows.filter((r) =>
-          `${r.title} ${r.preview} ${r.keywords.join(" ")}`
-            .toLowerCase()
-            .includes(q),
+    const hay = (r: SheetRow) =>
+      filterScope === "title"
+        ? r.title
+        : filterScope === "keywords"
+          ? r.keywords.join(" ")
+          : `${r.title} ${r.preview} ${r.keywords.join(" ")}`;
+    let list = q
+      ? rows.filter(
+          (r) =>
+            (filterScope !== "text" && hay(r).toLowerCase().includes(q)) ||
+            ((filterScope === "all" || filterScope === "text") &&
+              !!textHits?.has(r.path)),
         )
       : [...rows];
+    if (filterKw) list = list.filter((r) => r.keywords.includes(filterKw));
     if (sortMode === "modified")
       list.sort((a, b) => b.modified.localeCompare(a.modified));
     else if (sortMode === "created")
@@ -1426,7 +1443,23 @@ export function App() {
       list.sort((a, b) => a.title.localeCompare(b.title, "ko"));
     if (sortRev) list.reverse();
     return list;
-  }, [rows, filter, sortMode, sortRev]);
+  }, [rows, filter, sortMode, sortRev, filterScope, filterKw, textHits]);
+  // 본문까지 찾기: 라이브러리 찾기 결과에서 이 목록에 있는 것만
+  useEffect(() => {
+    const q = filter.trim();
+    if (!q || filterScope === "title" || filterScope === "keywords") return setTextHits(null);
+    let off = false;
+    const t = setTimeout(() => {
+      void api
+        .search(q)
+        .then((fs) => !off && setTextHits(new Set(fs.map((f) => f.path))))
+        .catch(() => !off && setTextHits(null));
+    }, 180);
+    return () => {
+      off = true;
+      clearTimeout(t);
+    };
+  }, [filter, filterScope]);
 
   /** 수동 정렬·찾기 없음·한 그룹일 때만 끌어서 순서 바꾸기 */
   const reorderable =
@@ -1434,7 +1467,8 @@ export function App() {
     !place.multi &&
     sortMode === "manual" &&
     !sortRev &&
-    !filter.trim();
+    !filter.trim() &&
+    !filterKw;
   const rowGroup = (path: string) =>
     place?.kind === "group" && !place.deep && !place.multi
       ? place.path
@@ -1485,6 +1519,18 @@ export function App() {
     setSort(next);
     localStorage.setItem("gb.sort.v1", JSON.stringify(next));
   };
+  const toggleSortRev = () => {
+    if (!place) return;
+    const next = { ...sort, [`rev:${place.path}`]: !sortRev } as typeof sort;
+    setSort(next);
+    localStorage.setItem("gb.sort.v1", JSON.stringify(next));
+  };
+  const SORTS: ["manual" | "modified" | "created" | "title", string][] = [
+    ["manual", "수동"],
+    ["created", "만든 날"],
+    ["modified", "고친 날"],
+    ["title", "제목"],
+  ];
 
   useEffect(() => {
     if (!current || isTextFile(current.path)) return setGoalView(null);
@@ -2665,8 +2711,17 @@ export function App() {
             <span className="grow" data-tauri-drag-region />
             <button
               className={`tb${filterOn ? " on" : ""}`}
-              title="그룹 안에서 찾기"
-              onClick={() => setFilterOn((f) => !f)}
+              title="이 목록에서 찾기·거르기"
+              onClick={() =>
+                setFilterOn((f) => {
+                  if (f) {
+                    setFilter("");
+                    setFilterKw(null);
+                    setKwPop(false);
+                  }
+                  return !f;
+                })
+              }
             >
               <Ico name="filter" />
             </button>
@@ -2706,8 +2761,62 @@ export function App() {
               </button>
             )}
           </div>
+          {filterOn && (
+            <div className="list-find">
+              <span className="find-box">
+                <select
+                  value={filterScope}
+                  title="어디에서 찾을지"
+                  onChange={(e) => setFilterScope(e.target.value as typeof filterScope)}
+                >
+                  <option value="all">전체</option>
+                  <option value="title">제목</option>
+                  <option value="text">본문</option>
+                  <option value="keywords">키워드</option>
+                </select>
+                <input
+                  autoFocus
+                  placeholder="검색"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && (setFilter(""), setFilterOn(false))}
+                />
+              </span>
+              <span className="kw-wrap">
+                <button
+                  className={`tb kw-btn${filterKw ? " on" : ""}`}
+                  title={filterKw ? `키워드 ‘${filterKw}’ (눌러서 바꾸기)` : "키워드로 거르기"}
+                  onClick={() => setKwPop((x) => !x)}
+                >
+                  <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                    <path d="M3 10.6V4.2c0-.7.5-1.2 1.2-1.2h6.4l6.1 6.1c.5.5.5 1.2 0 1.7l-5.9 5.9c-.5.5-1.2.5-1.7 0z" />
+                    <circle cx="6.6" cy="6.6" r="1.2" />
+                  </svg>
+                </button>
+                {kwPop && (
+                  <div className="menu-list pop kw-pop">
+                    {filterKw && (
+                      <button onClick={() => (setFilterKw(null), setKwPop(false))}>✕ 키워드 거르기 풀기</button>
+                    )}
+                    {[...new Set(rows.flatMap((r) => r.keywords))].sort((a, b) => a.localeCompare(b, "ko")).map((k) => (
+                      <button key={k} className={filterKw === k ? "on" : ""} onClick={() => (setFilterKw(k), setKwPop(false))}>
+                        {filterKw === k ? "✓ " : ""}
+                        {k}
+                      </button>
+                    ))}
+                    {!rows.some((r) => r.keywords.length) && <p className="hint pad">이 목록에는 키워드가 없습니다</p>}
+                  </div>
+                )}
+              </span>
+            </div>
+          )}
           <div className="list-head">
             <h2>{place?.name}</h2>
+            {filterKw && (
+              <button className="kw-chip" title="키워드 거르기 풀기" onClick={() => setFilterKw(null)}>
+                {filterKw} ✕
+              </button>
+            )}
             {gMeta?.goal && (
               <span className="group-goal" title={`그룹 목표 ${gMeta.goal.target.toLocaleString()}자`}>
                 <span className={`goal-ring${gMeta.goal.ratio >= 1 ? " done" : ""}`} style={{ ["--p" as string]: `${Math.min(1, gMeta.goal.ratio) * 360}deg` }} />
@@ -2745,42 +2854,7 @@ export function App() {
                 <Ico name="trash" size={17} />
               </button>
             )}
-            <button
-              className="tb sortdir"
-              title={sortRev ? "거꾸로 (눌러서 바로)" : "바로 (눌러서 거꾸로)"}
-              onClick={() => {
-                if (!place) return;
-                const next = {
-                  ...sort,
-                  [`rev:${place.path}`]: !sortRev,
-                } as typeof sort;
-                setSort(next);
-                localStorage.setItem("gb.sort.v1", JSON.stringify(next));
-              }}
-            >
-              {sortRev ? "↑" : "↓"}
-            </button>
-            <select
-              className="sort"
-              title="정렬"
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as typeof sortMode)}
-            >
-              <option value="manual">수동</option>
-              <option value="modified">고친 날</option>
-              <option value="created">만든 날</option>
-              <option value="title">제목</option>
-            </select>
           </div>
-          {filterOn && (
-            <input
-              className="filter"
-              autoFocus
-              placeholder={`${place?.name ?? ""} 안에서 찾기`}
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-          )}
           <div
             className="rows"
             ref={listRef}
@@ -2789,6 +2863,11 @@ export function App() {
             onMouseDown={() =>
               requestAnimationFrame(() => listRef.current?.focus())
             }
+            onContextMenu={(e) => {
+              if ((e.target as HTMLElement).closest(".sheet")) return;
+              e.preventDefault();
+              setListCtx({ x: e.clientX, y: e.clientY });
+            }}
           >
             {visibleRows.map((r, i) => (
               <button
@@ -4407,6 +4486,41 @@ export function App() {
         </div>
       )}
 
+      {listCtx && (
+        <div
+          className="ctx-back"
+          onMouseDown={() => setListCtx(null)}
+          onContextMenu={(e) => (e.preventDefault(), setListCtx(null))}
+        >
+          <div
+            className="ctx-menu menu-list"
+            style={{
+              left: Math.min(listCtx.x, window.innerWidth - 230),
+              top: Math.min(listCtx.y, window.innerHeight - 280),
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {place?.kind !== "trash" && place?.kind !== "filter" && (
+              <>
+                <button onClick={() => (setListCtx(null), void newSheet())}>새 시트 (⌘N)</button>
+                <div className="ctx-sep" />
+              </>
+            )}
+            <div className="ctx-label">정렬</div>
+            {SORTS.map(([k, l]) => (
+              <button key={k} onClick={() => (setListCtx(null), setSortMode(k))}>
+                <span className="ck">{sortMode === k ? "✓" : ""}</span>
+                {l}
+              </button>
+            ))}
+            <div className="ctx-sep" />
+            <button onClick={() => (setListCtx(null), toggleSortRev())}>
+              <span className="ck">{sortRev ? "✓" : ""}</span>
+              거꾸로
+            </button>
+          </div>
+        </div>
+      )}
       {gctx && (
         <div
           className="ctx-back"

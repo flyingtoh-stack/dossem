@@ -494,7 +494,7 @@ button.proj-goal .pg-text { flex: 1; text-align: left; }
 /* 시트 오른쪽 클릭 메뉴 */
 .ctx-back { position: fixed; inset: 0; z-index: 40; }
 .ctx-menu { position: fixed; min-width: 210px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 36px rgba(0,0,0,.22); padding: 5px; }
-.ctx-menu .danger { color: #d0463b; }
+.ctx-menu .danger { color: #d0463b; margin-top: 0; padding: 6px 8px; }
 .ctx-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 /* 글 칸 안쪽 여백은 바깥(스크롤 칸)으로 — 고른 글 바탕이 글자 밖으로 번지지 않게 */
 .editor-host .cm-scroller { padding-left: 28px; padding-right: 28px; }
@@ -808,3 +808,16 @@ html.vibrant .dash { background: var(--list) !important; }
 .sheet:hover .fclose { display: flex; }
 .sheet .fclose:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
 .lib .opened-row { margin-top: 6px; }
+
+/* 시트 목록 찾기 줄 (Ulysses: 전체 ▾ 검색 + 꼬리표) */
+.list-find { display: flex; align-items: center; gap: 8px; padding: 8px 12px 4px; }
+.find-box { flex: 1; min-width: 0; display: flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow: hidden; }
+.find-box select { border: 0; border-right: 1px solid var(--line); background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); font-size: 12.5px; padding: 5px 4px 5px 8px; border-radius: 0; }
+.find-box input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--text); padding: 5px 8px; font-size: 13px; }
+.kw-wrap { position: relative; }
+.kw-btn.on { color: var(--accent); }
+.kw-pop { right: 0; top: 34px; max-height: 300px; overflow-y: auto; }
+.kw-pop button.on { color: var(--accent); }
+.kw-chip { font-size: 11.5px; padding: 2px 8px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
+.ctx-label { font-size: 11px; color: var(--muted); padding: 4px 8px 2px; }
+.ctx-menu .ck { display: inline-block; width: 16px; color: var(--accent); }
