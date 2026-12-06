@@ -142,6 +142,7 @@ interface Prefs extends EditorPrefs {
   /** 0.20.4 크기 맞춤을 한 번 했는가 */
   sized2004?: boolean;
   uly2008?: boolean;
+  lw2012?: boolean;
   dim2005?: boolean;
 }
 type HeadingSize = "S" | "M" | "L" | "XL" | "2XL" | "3XL" | "4XL" | "5XL";
@@ -206,6 +207,11 @@ function loadPrefs(): Prefs {
     if (!v.dim2005) {
       v.highlight = "off";
       v.dim2005 = true;
+    }
+    // 0.20.12: 도쌤 요청 — 행 폭이 넓어 글이 한쪽으로 쏠려 보이던 것, 한 번 기본(38em)으로
+    if (!v.lw2012) {
+      if (v.lineWidth && v.lineWidth > 44) v.lineWidth = 38;
+      v.lw2012 = true;
     }
     // 0.20.8: 도쌤 요청 — Ulysses 화면을 재서 본문 크기(15)·줄 간격(1.8)·문단 간격(0)·제목 크기(5XL)를 한 번 맞춤
     if (!v.uly2008) {
