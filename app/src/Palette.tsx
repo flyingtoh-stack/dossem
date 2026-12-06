@@ -92,5 +92,6 @@ export const MARKUPS: { key: string; title: string; before: string; after?: stri
   { key: 'tbl:colRight', title: '표: 오른쪽에 열 넣기', before: '' },
   { key: 'tbl:delRow', title: '표: 이 줄 지우기', before: '' },
   { key: 'tbl:delCol', title: '표: 이 열 지우기', before: '' },
+  { key: 'tbl:caption', title: '표: 표 제목 넣기 (표 아래 ‘: 제목’)', before: '' },
   { key: 'table', title: '표', before: '\n| 제목 | 제목 |\n|---|---|\n| 내용 | 내용 |\n', line: true },
 ];

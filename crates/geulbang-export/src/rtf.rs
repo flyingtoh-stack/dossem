@@ -71,8 +71,24 @@ pub fn rtf(sheets: &[&str], style: &ExportStyle) -> String {
     let body = |extra: &str, text: &str| {
         format!("\\pard{qj}\\sl{line}\\slmult1\\sa{gap}{extra}\\f0\\fs{size} {text}\\par\n")
     };
+    let mut after_table = false;
     for b in parse_blocks(&src) {
         let t = &src[b.content_start..b.end];
+        let was_table = std::mem::replace(
+            &mut after_table,
+            matches!(b.kind, BlockKind::TableRow | BlockKind::TableSep),
+        );
+        // 표 바로 아래 `: 제목` → 표 제목 (가운데, 기울여)
+        if was_table && b.kind == BlockKind::Paragraph {
+            if let Some(c) = crate::caption_of(&src[b.start..b.end]) {
+                out.push_str(&format!(
+                    "\\pard\\qc\\sa240\\f0\\fs{} {{\\i {}}}\\par\n",
+                    size - 2,
+                    inline(c)
+                ));
+                continue;
+            }
+        }
         match &b.kind {
             BlockKind::Empty
             | BlockKind::CommentBlock
@@ -160,6 +176,8 @@ mod tests {
         assert!(!r.contains("\\u-13888?")); // 지움(빠짐)
         assert!(r.contains("\\u8226?\\tab"));
         assert_eq!(esc("{a}\\"), "\\{a\\}\\\\");
+        let t = rtf(&["| 가 |\n|---|\n| 1 |\n: 제목"], &crate::default_style());
+        assert!(t.contains("\\qc") && t.contains("{\\i \\u"), "{t}");
         assert_eq!(esc("😀"), "\\u-10179?\\u-8704?");
     }
 }

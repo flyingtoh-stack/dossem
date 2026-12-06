@@ -258,8 +258,27 @@ pub fn docx(sheets: &[&str], title: &str, style: &crate::ExportStyle) -> Vec<u8>
                     }
                     x.push_str("</w:tr>");
                 }
-                x.push_str("</w:tbl><w:p/>");
+                x.push_str("</w:tbl>");
                 d.body.push_str(&x);
+                // 표 제목: 표 아래 가운데, 작게·기울여
+                match tb.caption {
+                    Some(c) => {
+                        let r = d.runs(
+                            c,
+                            Look {
+                                i: true,
+                                ..Look::default()
+                            },
+                            false,
+                        );
+                        d.para(
+                            None,
+                            "<w:jc w:val=\"center\"/><w:spacing w:before=\"60\" w:after=\"240\"/>",
+                            &r,
+                        );
+                    }
+                    None => d.body.push_str("<w:p/>"),
+                }
             }
             BlockKind::Empty
             | BlockKind::CommentBlock
@@ -507,6 +526,22 @@ pub(crate) mod tests {
     }
 
     /// 1×1 PNG
+    #[test]
+    fn table_caption_below() {
+        let d = docx(
+            &["| 가 |\n|---|\n| 1 |\n: 표 제목"],
+            "t",
+            &crate::default_style(),
+        );
+        let mut z = zip::ZipArchive::new(Cursor::new(&d[..])).unwrap();
+        let mut x = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut x)
+            .unwrap();
+        let tbl_end = x.find("</w:tbl>").unwrap();
+        assert!(x[tbl_end..].contains("표 제목") && x[tbl_end..].contains("<w:i/>"));
+        assert!(!x.contains(": 표 제목"));
+    }
+
     #[test]
     fn math_becomes_word_equations() {
         let d = docx(

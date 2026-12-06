@@ -29,7 +29,7 @@ export interface EditorHandle {
   /** 커서가 있는 줄 글 */
   currentLine(): string;
   /** 표: 줄·열 넣기·지우기 */
-  tableOp(op: 'rowBelow' | 'colRight' | 'delRow' | 'delCol'): boolean;
+  tableOp(op: 'rowBelow' | 'colRight' | 'delRow' | 'delCol' | 'caption'): boolean;
   text(): string;
   /** 고른 글 (없으면 빈 글, 자리는 커서) */
   selection(): { from: number; to: number; text: string };
@@ -427,6 +427,20 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
       let z = cur.number;
       while (a > 1 && tableLine(st.doc.line(a - 1).text)) a--;
       while (z < st.doc.lines && tableLine(st.doc.line(z + 1).text)) z++;
+      // 표 제목: 표 바로 아래 `: 제목` 줄 (이미 있으면 그 글을 고름)
+      if (op === 'caption') {
+        const end = st.doc.line(z);
+        const nx = z < st.doc.lines ? st.doc.line(z + 1) : null;
+        if (nx && /^\s*(: |표: )/.test(nx.text)) {
+          const at = nx.from + nx.text.indexOf(': ') + 2;
+          v.dispatch({ selection: { anchor: at, head: nx.to }, scrollIntoView: true });
+        } else {
+          const ins = '\n: 표 제목';
+          v.dispatch({ changes: { from: end.to, insert: ins }, selection: { anchor: end.to + 3, head: end.to + ins.length }, scrollIntoView: true });
+        }
+        v.focus();
+        return true;
+      }
       const cellsOf = (s: string) => s.trim().replace(/^\|/, '').replace(/\|$/, '').split('|');
       const isSep = (s: string) => /^[\s|:\-]+$/.test(s);
       // 커서가 있는 칸 번호

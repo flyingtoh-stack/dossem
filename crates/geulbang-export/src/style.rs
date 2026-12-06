@@ -251,7 +251,7 @@ pub fn css(s: &ExportStyle, scope: &str) -> String {
     {li}{{text-indent:0}}{bq}{{margin:1em 0 1em .5em;padding-left:1em;border-left:2px solid #bbb;color:#444}}{bqp}{{text-indent:0}}\
     {mark}{{background:#fff3a0}}{img}{{max-width:100%}}{fig}{{margin:1.2em 0;text-align:center;text-indent:0}}{cap}{{font-size:.85em;color:#555}}\
     {hr}{{border:0;border-top:1px solid #ccc;margin:1.8em 0}}{pre}{{white-space:pre-wrap;font:.85em/1.5 Menlo,monospace;background:#f5f5f5;padding:.8em;text-align:left}}\
-    {table}{{border-collapse:collapse;width:100%;margin:1em 0;font-size:.92em}}{cell}{{border:1px solid #bbb;padding:.3em .55em;vertical-align:top;text-indent:0;text-align:left}}{th}{{background:#f2f2f2}}\
+    {table}{{border-collapse:collapse;width:100%;margin:1em 0;font-size:.92em}}{caption}{{caption-side:bottom;font-size:.85em;color:#555;font-style:italic;padding-top:.4em;text-indent:0;text-align:center}}{cell}{{border:1px solid #bbb;padding:.3em .55em;vertical-align:top;text-indent:0;text-align:left}}{th}{{background:#f2f2f2}}\
     {fn}{{font-size:.85em;border-top:1px solid #ccc;margin-top:2.5em;padding-top:.5em}}",
         fam = family(s.font),
         size = s.size,
@@ -272,6 +272,7 @@ pub fn css(s: &ExportStyle, scope: &str) -> String {
         hr = sc("hr"),
         pre = sc("pre"),
         table = sc("table"),
+        caption = sc("caption"),
         cell = sc("th,td"),
         th = sc("th"),
         fn = sc(".footnotes"),
