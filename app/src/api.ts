@@ -12,6 +12,8 @@ export interface TreeNode {
 export interface ProjectView {
   path: string;
   name: string;
+  icon?: string | null;
+  color?: string | null;
   archived: boolean;
   main: string;
   extras: string;
@@ -344,6 +346,8 @@ export interface Api {
   backupNow(): Promise<void>;
   openBackups(): Promise<void>;
   // 프로젝트 메뉴·템플릿
+  /** 프로젝트 이름·아이콘·색 */
+  setProjectLook(project: string, name: string, icon: string | null, color: string | null): Promise<void>;
   renameProject(project: string, name: string): Promise<void>;
   setProjectArchived(project: string, archived: boolean): Promise<void>;
   templates(project: string): Promise<SheetRow[]>;
@@ -627,6 +631,8 @@ const tauriApi: Api = {
     invoke("set_project_export_style", { project, style }),
   backupNow: () => invoke("backup_now"),
   openBackups: () => invoke("open_backups"),
+  setProjectLook: (project, name, icon, color) =>
+    invoke("set_project_look", { project, name, icon, color }),
   renameProject: (project, name) => invoke("rename_project", { project, name }),
   setProjectArchived: (project, archived) =>
     invoke("set_project_archived", { project, archived }),
@@ -1201,6 +1207,7 @@ function memoryApi(): Api {
       { label: "Georgia", family: "Georgia" },
       { label: "Times New Roman", family: "Times New Roman" },
     ],
+    setProjectLook: async () => {},
     renameProject: async (proj, name) => {
       const p = tree.projects.find((x) => x.path === proj);
       if (p) p.name = name;

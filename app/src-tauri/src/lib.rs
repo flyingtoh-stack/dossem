@@ -276,6 +276,16 @@ fn writing_history(st: State<AppState>, days: u32) -> R<Vec<extras::DayCount>> {
     st.writing_history(days)
 }
 #[tauri::command]
+fn set_project_look(
+    st: State<AppState>,
+    project: String,
+    name: String,
+    icon: Option<String>,
+    color: Option<String>,
+) -> R<()> {
+    st.set_project_look(&project, &name, icon, color)
+}
+#[tauri::command]
 fn rename_project(st: State<AppState>, project: String, name: String) -> R<()> {
     st.rename_project(&project, &name)
 }
@@ -703,6 +713,7 @@ pub fn run() {
             writing_history,
             open_path,
             rename_project,
+            set_project_look,
             set_project_archived,
             templates,
             new_from_template,

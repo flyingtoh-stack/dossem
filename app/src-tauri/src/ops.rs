@@ -47,6 +47,8 @@ pub struct TreeNode {
 pub struct ProjectView {
     pub path: String,
     pub name: String,
+    pub icon: Option<String>,
+    pub color: Option<String>,
     pub archived: bool,
     pub main: String,
     pub extras: String,
@@ -253,6 +255,8 @@ impl AppState {
             projects.push(ProjectView {
                 path: s(&dir),
                 name: p.name,
+                icon: p.icon,
+                color: p.color,
                 archived: p.archived.is_some(),
                 main: s(&dir.join("main")),
                 extras: s(&dir.join("extras")),

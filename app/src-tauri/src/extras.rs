@@ -441,6 +441,24 @@ impl AppState {
         self.write_project(project, &info)
     }
 
+    /// 프로젝트 이름·아이콘·색 (Ulysses처럼 프로젝트마다 색 아이콘)
+    pub fn set_project_look(
+        &self,
+        project: &str,
+        name: &str,
+        icon: Option<String>,
+        color: Option<String>,
+    ) -> R<()> {
+        let mut info = self.project_info(project)?;
+        let name = name.trim();
+        if !name.is_empty() {
+            info.name = name.into();
+        }
+        info.icon = icon;
+        info.color = color;
+        self.write_project(project, &info)
+    }
+
     /// 보관함으로 옮기기 / 꺼내기 (글은 그대로, 사이드바에서만 따로)
     pub fn set_project_archived(&self, project: &str, archived: bool) -> R<()> {
         let mut info = self.project_info(project)?;

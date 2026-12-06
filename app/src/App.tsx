@@ -366,6 +366,7 @@ export function App() {
     | null
     | { mode: "new"; parent: string; draft: GroupDraft }
     | { mode: "edit"; path: string; draft: GroupDraft }
+    | { mode: "project"; path: string; draft: GroupDraft }
   >(null);
   const [notice, setNotice] = useState("");
   const [undo, setUndo] = useState<{ paths: string[]; label: string } | null>(
@@ -850,6 +851,8 @@ export function App() {
     try {
       if (d.mode === "new")
         await api.newGroup(d.parent, g.name, g.icon, g.color);
+      else if (d.mode === "project")
+        await api.setProjectLook(d.path, g.name, g.icon, g.color);
       else await api.updateGroup(d.path, g.name, g.icon, g.color);
       const t = await reloadTree();
       if (project)
@@ -2687,13 +2690,13 @@ export function App() {
                         showMenu(e, [
                           { label: "열기", run: () => (setProject(p), pick({ kind: "group", path: p.main, name: p.name, deep: true })) },
                           {
-                            label: "이름 바꾸기…",
-                            run: async () => {
-                              const name = await ask("프로젝트 이름", p.name);
-                              if (!name?.trim()) return;
-                              await api.renameProject(p.path, name);
-                              void reloadTree();
-                            },
+                            label: "이름·아이콘·색…",
+                            run: () =>
+                              setGroupDlg({
+                                mode: "project",
+                                path: p.path,
+                                draft: { name: p.name, icon: p.icon ?? "book", color: p.color ?? null },
+                              }),
                           },
                           {},
                           { label: "보관함으로", run: () => archiveProject(p.path, true) },
@@ -2709,7 +2712,9 @@ export function App() {
                         })
                       )}
                     >
-                      <Ico name="book" />
+                      <span className="gico" style={{ color: colorOf(p.color) }}>
+                        <Ico name={p.icon ?? "book"} />
+                      </span>
                       <span className="nm">{p.name}</span>
                     </button>
                   ))}
@@ -5116,7 +5121,7 @@ export function App() {
 
       {groupDlg && (
         <GroupDialog
-          title={groupDlg.mode === "new" ? "새로운 그룹" : "그룹 편집"}
+          title={groupDlg.mode === "new" ? "새로운 그룹" : groupDlg.mode === "project" ? "프로젝트 편집" : "그룹 편집"}
           value={groupDlg.draft}
           onCancel={() => setGroupDlg(null)}
           onDone={(g) => void finishGroup(g)}
