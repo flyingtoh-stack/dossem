@@ -6,7 +6,7 @@ import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, search, openSearchPanel } from '@codemirror/search';
-import { parse, reparseNow, liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, selectionSpaces, type Highlight, type Fixed, type Stats, type Line } from './markup';
+import { parse, reparseNow, composeUnderline, liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, selectionSpaces, type Highlight, type Fixed, type Stats, type Line } from './markup';
 import { paragraphNumbers } from './paragraphs';
 import { codeHighlight, htmlHasFormatting, htmlToMarkdown, mathView, type MarkSet } from './rich';
 
@@ -265,6 +265,7 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
         keymap.of([{ key: 'Enter', run: (v) => tableEnter(v) || continueList(v) }, { key: 'Tab', run: tableTab(1) }, { key: 'Shift-Tab', run: tableTab(-1) }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         liveMarkup((s, l, t) => statsRef.current(s, l, t), { image: (raw) => extra.current.imageSrc?.(raw) ?? null }),
         linkClick((u) => extra.current.onOpenUrl?.(u)),
+        composeUnderline,
         // 거품(링크·각주·주석·그림)을 누르면 편집 창
         EditorView.domEventHandlers({
           mousedown(e, v) {

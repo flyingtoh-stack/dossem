@@ -140,6 +140,7 @@ interface Prefs extends EditorPrefs {
   headingFont?: string;
   /** 0.20.4 크기 맞춤을 한 번 했는가 */
   sized2004?: boolean;
+  dim2005?: boolean;
 }
 type HeadingSize = "S" | "M" | "L" | "XL" | "2XL" | "3XL" | "4XL";
 /** 제목 1 크기 배수 (2·3·4~6 단계는 차례로 작게) */
@@ -199,6 +200,11 @@ function loadPrefs(): Prefs {
   try {
     const v = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}");
     // 0.20.4: 도쌤 요청 — 본문 13, 제목은 고딕 굵게·크게(Ulysses 참조 크기)로 한 번 맞춤
+    // 0.20.5: 강조(흐리게)가 모르게 켜져 글이 안 보이던 것 — 한 번 끔 (필요하면 다시 켜기)
+    if (!v.dim2005) {
+      v.highlight = "off";
+      v.dim2005 = true;
+    }
     if (!v.sized2004) {
       v.fontSize = 13;
       v.headingSize = v.headingSize && v.headingSize !== "XL" ? v.headingSize : "4XL";
@@ -1890,12 +1896,11 @@ export function App() {
         return setPrefs((p) => {
           const on = !p.typewriterOff && (p.fixed !== "off" || p.highlight !== "off");
           if (on) return { ...p, typewriterOff: true };
-          // 켤 때 둘 다 꺼져 있었으면 가운데 고정 + 문장 강조
+          // 켤 때 고정 스크롤만 (가운데). 흐리게(강조)는 설정에서 고른 때만
           return {
             ...p,
             typewriterOff: false,
             fixed: p.fixed === "off" ? "middle" : p.fixed,
-            highlight: p.highlight === "off" ? "sentence" : p.highlight,
           };
         });
       case "newSheet":

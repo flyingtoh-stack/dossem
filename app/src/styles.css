@@ -82,7 +82,7 @@ input, select { font: inherit; color: inherit; }
 .editor-host .cm-editor { height: 100%; background: var(--bg); }
 .editor-host .cm-editor.cm-focused { outline: none; }
 .editor-host .cm-scroller { font: var(--font-size)/1.85 var(--serif); padding: 4vh 0 45vh; }
-.editor-host .cm-content { max-width: var(--line-width); margin: 0 auto; padding: 0 28px; caret-color: var(--accent); }
+.editor-host .cm-content { max-width: var(--line-width); margin: 0 auto; padding: 0 28px; caret-color: var(--cursor, #3b8cff); }
 .editor-host .cm-line { padding: 0; }
 .blank { margin: auto; color: var(--muted); }
 .counter { position: absolute; right: 16px; bottom: 10px; color: var(--muted); font-size: 11.5px; background: var(--bg); padding: 2px 8px; border-radius: 10px; }
@@ -109,7 +109,7 @@ input, select { font: inherit; color: inherit; }
 .gb-quote { border-left: 3px solid var(--line); padding-left: 12px !important; color: color-mix(in srgb, var(--text) 80%, var(--muted)); }
 .gb-hr { color: var(--syntax); text-align: center; }
 .gb-toc { color: var(--accent); }
-.gb-dim { opacity: .28; transition: opacity .15s; }
+.gb-dim { opacity: .5; transition: opacity .15s; }
 .gb-current { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 
 /* 대시보드 */
@@ -256,7 +256,7 @@ input, select { font: inherit; color: inherit; }
 /* ---------- 0.3.0: 글쓰기 편의 ---------- */
 .editor-host .cm-scroller { font-family: var(--editor-font, var(--serif)); }
 .editor-host .gb-p { padding-bottom: var(--para-space, .4em) !important; text-indent: var(--indent, 0); }
-.editor-host .cm-cursor { border-left-width: var(--caret, 2px); border-left-color: var(--accent); }
+.editor-host .cm-cursor { border-left-width: var(--caret, 2px); border-left-color: var(--cursor, #3b8cff); }
 .toolbar { transition: opacity .25s; }
 .toolbar.fade { opacity: 0; }
 .toolbar.fade:hover { opacity: 1; }
@@ -458,7 +458,7 @@ button.proj-goal .pg-text { flex: 1; text-align: left; }
 @media (prefers-color-scheme: dark) { :root[data-theme='system'] { --selbg: rgba(84, 140, 235, .45); } }
 .editor-host .cm-selectionBackground, .editor-host .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--selbg) !important; }
 .editor-host .cm-content ::selection, .editor-host .cm-line::selection { background: transparent !important; }
-.editor-host .cm-content { caret-color: var(--accent); }
+.editor-host .cm-content { caret-color: var(--cursor, #3b8cff); }
 .gb-selws { background-image: radial-gradient(circle at 50% 55%, color-mix(in srgb, currentColor 55%, transparent) 1.2px, transparent 1.6px); }
 .lib:focus { outline: none; }
 .lib:focus .row.sel { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
@@ -930,3 +930,7 @@ html.vibrant .dash { background: var(--list) !important; }
 .fp-tabs { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--text) 7%, transparent); }
 .fp-tabs button { border: 0; background: none; color: var(--text); padding: 3px 12px; border-radius: 6px; font-size: 12.5px; cursor: pointer; }
 .fp-tabs button.on { background: var(--bg); box-shadow: 0 1px 3px rgba(0,0,0,.15); font-weight: 600; }
+
+/* 커서는 파란색 (Ulysses처럼, 어두운·밝은 화면 모두 또렷하게) · 한글 조합 중 파란 밑줄 */
+:root { --cursor: #3b8cff; }
+.editor-host .gb-compose-layer .gb-compose-ul { border-bottom: 2px solid #3b8cff; background: none; box-sizing: border-box; }
