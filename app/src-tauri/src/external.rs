@@ -216,6 +216,7 @@ impl AppState {
             goal: None,
             notes: extra.notes,
             bookmarks: extra.bookmarks,
+            published: vec![],
         };
         Ok(SheetDoc {
             path: path.into(),

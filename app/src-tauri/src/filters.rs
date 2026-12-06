@@ -60,6 +60,7 @@ impl AppState {
             name: name.into(),
             match_all: true,
             rules,
+            scope: None,
         })
     }
 
@@ -75,16 +76,42 @@ impl AppState {
         let trash = self.lib.root().join("trash");
         let day = today();
         let mut rows = Vec::new();
+        let scope = f
+            .scope
+            .as_deref()
+            .filter(|x| !x.trim().is_empty())
+            .map(std::path::PathBuf::from);
+        // 그룹 키워드: 시트가 놓인 그룹(과 그 위 그룹)의 키워드도 그 시트의 키워드로 본다
+        let mut group_kw: std::collections::HashMap<std::path::PathBuf, Vec<String>> =
+            Default::default();
+        let root = self.lib.root().to_path_buf();
         for dir in self.lib.sheets_under(self.lib.root()).map_err(e)? {
             if dir.starts_with(&trash) || dir.parent().is_some_and(|g| g.ends_with("templates")) {
+                continue;
+            }
+            if scope.as_ref().is_some_and(|sc| !dir.starts_with(sc)) {
                 continue;
             }
             let Ok((info, text)) = self.lib.load_sheet(&dir) else {
                 continue;
             };
+            let mut kws = info.keywords.clone();
+            for anc in dir.ancestors().skip(1) {
+                if !anc.starts_with(&root) || anc == root {
+                    break;
+                }
+                let k = group_kw.entry(anc.to_path_buf()).or_insert_with(|| {
+                    std::fs::read(anc.join("group.json"))
+                        .ok()
+                        .and_then(|b| serde_json::from_slice::<geulbang_core::GroupInfo>(&b).ok())
+                        .map(|g| g.keywords)
+                        .unwrap_or_default()
+                });
+                kws.extend(k.iter().cloned());
+            }
             let facts = SheetFacts {
                 text: &text,
-                keywords: &info.keywords,
+                keywords: &kws,
                 created: &info.created,
                 modified: &info.modified,
                 material: info.material,
@@ -139,6 +166,7 @@ mod tests {
                         negate: false,
                     },
                 ],
+                scope: None,
             })
             .unwrap();
         assert_eq!(st.filters().len(), 1);

@@ -50,6 +50,7 @@ export interface SheetDoc {
     favorite: boolean;
     created: string;
     modified: string;
+    published?: PublishRecord[];
   };
   text: string;
 }
@@ -166,6 +167,21 @@ export interface PublishReq {
   title: string;
   draft: boolean;
   tags: string[];
+  /** WordPress 분류 */
+  categories?: string[];
+  /** 예약 게시 (YYYY-MM-DDTHH:MM:SS) */
+  date?: string | null;
+  /** 전에 올린 글 고치기 (WordPress) */
+  update?: boolean;
+}
+export interface PublishRecord {
+  account: string;
+  site: string;
+  url?: string | null;
+  postId?: number | null;
+  date: string;
+  draft: boolean;
+  scheduled?: string | null;
 }
 
 export const inTauri =
@@ -206,6 +222,15 @@ export interface Api {
   backupSheets(ts: number): Promise<{ path: string; title: string; preview: string; modified: string; place: string }[]>;
   backupTake(paths: string[]): Promise<number>;
   backupFolder(ts: number): Promise<string>;
+  /** 그룹 목표·키워드 */
+  setGroupGoal(group: string, goal: Goal | null): Promise<void>;
+  setGroupKeywords(group: string, keywords: string[]): Promise<void>;
+  groupMeta(group: string): Promise<{ keywords: string[]; goal: GoalView | null }>;
+  /** 스타일 파일 주고받기 */
+  exportStyleFile(id: string, dest: string): Promise<void>;
+  importStyleFile(file: string): Promise<ExportStyle>;
+  /** 만든 그림 저장 */
+  writeBytes(dest: string, b64: string): Promise<void>;
   /** 키워드 관리자 */
   allKeywords(): Promise<{ name: string; count: number }[]>;
   renameKeyword(from: string, to: string): Promise<number>;
@@ -237,6 +262,7 @@ export interface Api {
     title: string,
     style?: string,
     author?: string,
+    cover?: string,
   ): Promise<boolean>;
   exportStyles(): Promise<ExportStyle[]>;
   saveExportStyle(style: ExportStyle): Promise<ExportStyle>;
@@ -336,6 +362,8 @@ export interface Filter {
   name: string;
   matchAll: boolean;
   rules: FilterRule[];
+  /** 범위: 이 그룹·프로젝트 안만 (비면 전체) */
+  scope?: string | null;
 }
 export const RECENT_FILTER = "builtin:recent";
 export const FAVORITES_FILTER = "builtin:favorites";
@@ -423,6 +451,12 @@ const tauriApi: Api = {
   moveSheet: (path, group) => invoke("move_sheet", { path, group }),
   aiHasKey: () => invoke("ai_has_key"),
   allKeywords: () => invoke("all_keywords"),
+  setGroupGoal: (group, goal) => invoke("set_group_goal", { group, goal }),
+  setGroupKeywords: (group, keywords) => invoke("set_group_keywords", { group, keywords }),
+  groupMeta: (group) => invoke("group_meta", { group }),
+  exportStyleFile: (id, dest) => invoke("export_style_file", { id, dest }),
+  importStyleFile: (file) => invoke("import_style_file", { file }),
+  writeBytes: (dest, b64) => invoke("write_bytes", { dest, b64 }),
   importFolderProject: (folder) => invoke("import_folder_project", { folder }),
   groupToProject: (group) => invoke("group_to_project", { group }),
   exportProject: (project, dest) => invoke("export_project", { project, dest }),
@@ -466,7 +500,7 @@ const tauriApi: Api = {
     await invoke("write_file", { path, content });
     return true;
   },
-  exportFile: async (paths, format, title, style, author) => {
+  exportFile: async (paths, format, title, style, author, cover) => {
     const { save } = await import("@tauri-apps/plugin-dialog");
     const dest = await save({
       defaultPath: `${title}.${format}`,
@@ -485,6 +519,7 @@ const tauriApi: Api = {
       dest,
       style,
       author: author ?? null,
+      cover: cover ?? null,
     });
     return true;
   },
@@ -808,6 +843,14 @@ function memoryApi(): Api {
     backupSheets: async () => [],
     backupTake: async () => 0,
     backupFolder: async () => "",
+    setGroupGoal: async () => {},
+    setGroupKeywords: async () => {},
+    groupMeta: async () => ({ keywords: [], goal: null }),
+    exportStyleFile: async () => {},
+    importStyleFile: async () => {
+      throw new Error("미리보기에서는 가져올 수 없습니다");
+    },
+    writeBytes: async () => {},
     allKeywords: async () => {
       const m = new Map<string, number>();
       for (const s of sheets.values()) if (s.group !== tree.trash) for (const k of s.keywords) m.set(k, (m.get(k) ?? 0) + 1);

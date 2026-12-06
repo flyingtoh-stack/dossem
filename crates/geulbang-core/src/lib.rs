@@ -33,6 +33,30 @@ pub struct SheetInfo {
     /// 책갈피: 본문 줄 글(앞부분)로 자리를 기억
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bookmarks: Vec<Bookmark>,
+    /// 발행 기록 (계정마다 마지막 것 하나) — 대시보드 발행 정보·다시 올리기
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub published: Vec<PublishRecord>,
+}
+
+/// 어디에 언제 발행했는지
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishRecord {
+    pub account: String,
+    /// 계정 이름 (보여 주기용)
+    pub site: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    /// 서비스의 글 번호 (WordPress — 다시 올리기에 씀)
+    #[serde(default)]
+    pub post_id: Option<u64>,
+    /// RFC 3339
+    pub date: String,
+    #[serde(default)]
+    pub draft: bool,
+    /// 예약 게시 시각 (있으면)
+    #[serde(default)]
+    pub scheduled: Option<String>,
 }
 
 /// 시트 노트

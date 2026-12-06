@@ -284,6 +284,7 @@ fn new_from_template(st: State<AppState>, template: String, group: String) -> R<
     st.new_from_template(&template, &group)
 }
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn export_file(
     st: State<AppState>,
     paths: Vec<String>,
@@ -292,6 +293,7 @@ fn export_file(
     dest: String,
     style: Option<String>,
     author: Option<String>,
+    cover: Option<String>,
 ) -> R<()> {
     st.export_file(
         &paths,
@@ -300,7 +302,16 @@ fn export_file(
         &dest,
         style.as_deref().unwrap_or(""),
         author.as_deref().unwrap_or(""),
+        cover.as_deref().filter(|c| !c.is_empty()),
     )
+}
+#[tauri::command]
+fn export_style_file(st: State<AppState>, id: String, dest: String) -> R<()> {
+    st.export_style_file(&id, &dest)
+}
+#[tauri::command]
+fn import_style_file(st: State<AppState>, file: String) -> R<geulbang_export::ExportStyle> {
+    st.import_style_file(&file)
 }
 #[tauri::command]
 fn place_sheet(
@@ -464,6 +475,27 @@ async fn verify_account(app: tauri::AppHandle, id: String) -> R<String> {
     })
     .await
     .map_err(|x| x.to_string())?
+}
+/// 만든 그림(진행 이미지 등)을 파일로
+#[tauri::command]
+fn write_bytes(dest: String, b64: String) -> R<()> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64.as_bytes())
+        .map_err(|x| x.to_string())?;
+    geulbang_store::write_atomic(std::path::Path::new(&dest), &bytes).map_err(|x| x.to_string())
+}
+#[tauri::command]
+fn set_group_goal(st: State<AppState>, group: String, goal: Option<geulbang_core::Goal>) -> R<()> {
+    st.set_group_goal(&group, goal)
+}
+#[tauri::command]
+fn set_group_keywords(st: State<AppState>, group: String, keywords: Vec<String>) -> R<()> {
+    st.set_group_keywords(&group, keywords)
+}
+#[tauri::command]
+fn group_meta(st: State<AppState>, group: String) -> R<keywords::GroupMeta> {
+    st.group_meta(&group)
 }
 #[tauri::command]
 fn import_folder_project(st: State<AppState>, folder: String) -> R<String> {
@@ -671,6 +703,12 @@ pub fn run() {
             publish_accounts,
             all_keywords,
             import_folder_project,
+            export_style_file,
+            import_style_file,
+            set_group_goal,
+            write_bytes,
+            set_group_keywords,
+            group_meta,
             group_to_project,
             export_project,
             import_project,

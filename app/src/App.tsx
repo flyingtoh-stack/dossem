@@ -36,6 +36,7 @@ import {
   type FilterRule,
   type Goal,
   type GoalView,
+  type PublishRecord,
   type LibraryTree,
   type SheetRow,
   type TreeNode,
@@ -73,6 +74,8 @@ type Place =
       name: string;
       deep?: boolean;
       multi?: string[];
+      /** 즐겨찾기만 (프로젝트 즐겨찾기) */
+      fav?: boolean;
     }
   | { kind: "trash"; path: string; name: string }
   | { kind: "external"; path: string; name: string; deep?: boolean }
@@ -209,6 +212,8 @@ export function App() {
   const [kwOpen, setKwOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState<null | "all" | "keys">(null);
   const [bkOpen, setBkOpen] = useState(false);
+  /** ePub 표지 그림 */
+  const [cover, setCover] = useState("");
   const [aiKey, setAiKey] = useState<boolean | null>(null);
   useEffect(() => {
     void api
@@ -260,6 +265,7 @@ export function App() {
     id: string;
     created: string;
     modified: string;
+    published?: PublishRecord[];
   } | null>(null);
   const [projStats, setProjStats] = useState<ProjectStats | null>(null);
   const [projPop, setProjPop] = useState<null | "stats" | "history" | "menu">(
@@ -495,7 +501,7 @@ export function App() {
   const reloadRows = useCallback(
     async (p: Place | null = place) => {
       if (!p) return;
-      setRows(
+      const list =
         p.kind === "group" && p.multi
           ? (
               await Promise.all(p.multi.map((g) => api.listSheets(g, false)))
@@ -504,8 +510,8 @@ export function App() {
             ? await api.listFiles(p.path, !!p.deep)
             : p.kind === "filter"
               ? await api.runFilter(p.path)
-              : await api.listSheets(p.path, p.kind === "group" && !!p.deep),
-      );
+              : await api.listSheets(p.path, p.kind === "group" && !!p.deep);
+      setRows(p.kind === "group" && p.fav ? list.filter((r) => r.favorite) : list);
     },
     [place],
   );
@@ -565,6 +571,7 @@ export function App() {
       id: d.info.id,
       created: d.info.created,
       modified: d.info.modified,
+      published: d.info.published,
     });
   };
 
@@ -1309,7 +1316,7 @@ export function App() {
         return;
       }
       if (format === "docx" || format === "epub" || format === "rtf" || format === "textpack") {
-        if (await api.exportFile(paths, format, title, styleId, author))
+        if (await api.exportFile(paths, format, title, styleId, author, format === "epub" ? cover : undefined))
           say("내보냈습니다");
       } else {
         const content = await api.exportSheets(paths, format, title, styleId);
@@ -1696,6 +1703,116 @@ export function App() {
     return () => off?.();
   }, []);
   const tb = (id: string) => !(prefs.hiddenTools ?? []).includes(id);
+
+  /** 손쉬운 사용: 아이콘만 있는 단추에 이름(aria-label)을 붙여 VoiceOver가 읽게 */
+  useEffect(() => {
+    const label = (root: ParentNode) =>
+      root.querySelectorAll<HTMLElement>("button[title]:not([aria-label])").forEach((b) => {
+        if (!b.textContent?.trim() || b.textContent.trim().length <= 2) b.setAttribute("aria-label", b.title);
+      });
+    label(document);
+    const mo = new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => n instanceof HTMLElement && label(n))));
+    mo.observe(document.body, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, []);
+
+  /** 지금 고른 그룹의 목표·키워드 (목록 머리) */
+  const [gMeta, setGMeta] = useState<{ keywords: string[]; goal: GoalView | null } | null>(null);
+  const isRealGroup = place?.kind === "group" && !place.multi && !place.fav && !!tree && place.path !== tree.inbox && (tree.notes ? place.path.startsWith(tree.notes) : false) || (place?.kind === "group" && !place.multi && !place.fav && !!project && place.path.startsWith(project.main) && place.path !== project.main);
+  useEffect(() => {
+    if (!isRealGroup || !place) return setGMeta(null);
+    void api
+      .groupMeta(place.path)
+      .then(setGMeta)
+      .catch(() => setGMeta(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [place?.path, isRealGroup, rows]);
+  const editGroupKeywords = async (path: string) => {
+    const m = await api.groupMeta(path).catch(() => null);
+    const v = await ask("그룹 키워드 (쉼표로 나눔) — 필터에서 안의 시트 모두에 붙은 것으로 봅니다", (m?.keywords ?? []).join(", "));
+    if (v === null) return;
+    await api.setGroupKeywords(path, v.split(/[,，]/).map((x) => x.trim()).filter(Boolean));
+    if (place?.path === path) setGMeta(await api.groupMeta(path));
+    say("그룹 키워드를 저장했습니다");
+  };
+  const editGroupGoal = async (path: string) => {
+    const m = await api.groupMeta(path).catch(() => null);
+    const v = await ask("그룹 목표 글자 수 (하위 그룹 포함, 비우면 목표 없음)", m?.goal ? String(m.goal.target) : "");
+    if (v === null) return;
+    const n = Number(v.replace(/[^0-9]/g, ""));
+    await api.setGroupGoal(path, n > 0 ? { type: "atLeast", metric: "chars", target: n } as Goal : null);
+    if (place?.path === path) setGMeta(await api.groupMeta(path));
+    say(n > 0 ? `그룹 목표: ${n.toLocaleString()}자` : "그룹 목표를 지웠습니다");
+  };
+
+  /** 키워드 자동 완성: 프로젝트 안에서는 그 프로젝트 키워드만, 밖에서는 라이브러리 전체 */
+  const [kwPool, setKwPool] = useState<string[]>([]);
+  useEffect(() => {
+    const p = project ? api.listSheets(project.main, true).then((rs) => rs.flatMap((r) => r.keywords)) : api.allKeywords().then((l) => l.map((k) => k.name));
+    void p.then((l) => setKwPool([...new Set(l)].sort())).catch(() => {});
+  }, [project, rows]);
+
+  /** 진행 이미지 (공유용 PNG) */
+  const progressImage = async (mode: "copy" | "save") => {
+    const c = document.createElement("canvas");
+    c.width = 1200;
+    c.height = 630;
+    const g = c.getContext("2d")!;
+    const cs = getComputedStyle(document.documentElement);
+    const col = (v: string, d: string) => cs.getPropertyValue(v).trim() || d;
+    g.fillStyle = col("--bg", "#fbfaf7");
+    g.fillRect(0, 0, 1200, 630);
+    const accent = col("--accent", "#2f6f73");
+    const text = col("--text", "#24272c");
+    const muted = col("--muted", "#8a8f98");
+    const title = rows.find((r) => r.path === current?.path)?.title || place?.name || "글";
+    const ratio = goalView ? Math.min(1, goalView.ratio) : null;
+    // 링
+    g.lineWidth = 34;
+    g.strokeStyle = "rgba(127,127,127,.18)";
+    g.beginPath();
+    g.arc(300, 315, 170, 0, Math.PI * 2);
+    g.stroke();
+    if (ratio !== null) {
+      g.strokeStyle = ratio >= 1 ? "#3aa45b" : accent;
+      g.lineCap = "round";
+      g.beginPath();
+      g.arc(300, 315, 170, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+      g.stroke();
+    }
+    g.fillStyle = text;
+    g.textAlign = "center";
+    g.font = "bold 64px -apple-system, 'Apple SD Gothic Neo', sans-serif";
+    g.fillText(ratio !== null ? `${Math.round(ratio * 100)}%` : `${(stats?.chars ?? 0).toLocaleString()}`, 300, 335);
+    g.font = "28px -apple-system, 'Apple SD Gothic Neo', sans-serif";
+    g.fillStyle = muted;
+    g.fillText(ratio !== null ? "목표" : "글자", 300, 380);
+    g.textAlign = "left";
+    g.fillStyle = text;
+    g.font = "bold 52px 'AppleMyungjo', 'Noto Serif KR', serif";
+    g.fillText(title.length > 16 ? `${title.slice(0, 16)}…` : title, 560, 250);
+    g.font = "34px -apple-system, 'Apple SD Gothic Neo', sans-serif";
+    g.fillStyle = muted;
+    g.fillText(`${(stats?.chars ?? 0).toLocaleString()}자 · ${(stats?.words ?? 0).toLocaleString()}어절`, 560, 320);
+    if (goalView) g.fillText(`목표 ${goalView.target.toLocaleString()} · 지금 ${goalView.current.toLocaleString()}`, 560, 372);
+    g.font = "26px -apple-system, 'Apple SD Gothic Neo', sans-serif";
+    g.fillText(`${new Date().toLocaleDateString("ko-KR")} · 글방`, 560, 470);
+    const blob: Blob = await new Promise((r) => c.toBlob((b) => r(b!), "image/png"));
+    try {
+      if (mode === "copy") {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        return say("진행 이미지를 복사했습니다 — 메시지·SNS에 붙여 넣으세요");
+      }
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const dest = await save({ defaultPath: `${title} 진행.png`, filters: [{ name: "PNG 그림", extensions: ["png"] }] });
+      if (!dest) return;
+      const b64 = c.toDataURL("image/png").split(",")[1];
+      await api.writeBytes(dest, b64);
+      say("진행 이미지를 저장했습니다");
+    } catch (e) {
+      say(`만들지 못했습니다: ${e}`);
+    }
+  };
   /** 사이드바 섹션 순서 (설정 › 사이드바) */
   const SECTIONS: [string, string][] = [
     ["memo", "메모"],
@@ -2136,7 +2253,7 @@ export function App() {
                 </div>
               )}
               <button
-                className={`row${place?.path === project.main ? " sel" : ""}`}
+                className={`row${place?.path === project.main && !(place.kind === "group" && place.fav) ? " sel" : ""}`}
                 data-drop="box"
                 data-path={project.main}
                 data-container="1"
@@ -2158,6 +2275,14 @@ export function App() {
                 kind="group"
                 parent={project.main}
               />
+              <button
+                className={`row${place?.kind === "group" && place.fav && place.path === project.main ? " sel" : ""}`}
+                title="이 프로젝트 안의 즐겨찾기 시트"
+                onClick={() => pick({ kind: "group", path: project.main, name: `${project.name} · 즐겨찾기`, deep: true, fav: true })}
+              >
+                <Ico name="star" />
+                <span className="nm">즐겨찾기</span>
+              </button>
               <div className="section">
                 <span>추가자료</span>
               </div>
@@ -2500,6 +2625,12 @@ export function App() {
           </div>
           <div className="list-head">
             <h2>{place?.name}</h2>
+            {gMeta?.goal && (
+              <span className="group-goal" title={`그룹 목표 ${gMeta.goal.target.toLocaleString()}자`}>
+                <span className={`goal-ring${gMeta.goal.ratio >= 1 ? " done" : ""}`} style={{ ["--p" as string]: `${Math.min(1, gMeta.goal.ratio) * 360}deg` }} />
+                {Math.round(gMeta.goal.ratio * 100)}%
+              </span>
+            )}
             {place?.kind === "filter" && !place.path.startsWith("builtin:") && (
               <>
                 <button
@@ -3048,6 +3179,32 @@ export function App() {
                 say={say}
               />
             )}
+            {dashTab === "progress" && current && (
+              <div className="share-row">
+                <span className="hint small">진행 이미지</span>
+                <button onClick={() => void progressImage("copy")}>복사</button>
+                <button onClick={() => void progressImage("save")}>저장…</button>
+              </div>
+            )}
+            {dashTab === "overview" && !!docInfo?.published?.length && (
+              <DashSection title="발행">
+                <ul className="pub-list">
+                  {docInfo.published.map((r) => (
+                    <li key={r.account}>
+                      <b>{r.site}</b>
+                      <span>
+                        {r.scheduled ? `예약 ${new Date(r.scheduled).toLocaleString("ko-KR")}` : `${r.draft ? "초안 · " : ""}${new Date(r.date).toLocaleString("ko-KR")}`}
+                      </span>
+                      {r.url && (
+                        <a href="#" onClick={(e) => (e.preventDefault(), void api.openUrl(r.url!))}>
+                          글 보기
+                        </a>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </DashSection>
+            )}
             {(dashTab === "overview" || dashTab === "progress") &&
               prefs.dashParts.progress && (
                 <DashSection
@@ -3153,9 +3310,7 @@ export function App() {
               >
                 <KeywordBox
                   row={currentRow}
-                  allKeywords={[
-                    ...new Set(rows.flatMap((r) => r.keywords)),
-                  ].sort()}
+                  allKeywords={kwPool}
                   onChange={(r) =>
                     setRows((rs) => rs.map((x) => (x.path === r.path ? r : x)))
                   }
@@ -3929,6 +4084,54 @@ export function App() {
                 }}
               />
             </label>
+            <div className="export-row">
+              <b>ePub 표지</b>
+              <button
+                onClick={async () => {
+                  const { open: pickFile } = await import("@tauri-apps/plugin-dialog");
+                  const f = await pickFile({ filters: [{ name: "그림", extensions: ["png", "jpg", "jpeg", "gif", "webp"] }] });
+                  if (typeof f === "string") setCover(f);
+                }}
+              >
+                {cover ? "바꾸기…" : "그림 고르기…"}
+              </button>
+              {cover && (
+                <>
+                  <span className="hint small cover-name">{cover.split("/").pop()}</span>
+                  <button onClick={() => setCover("")}>빼기</button>
+                </>
+              )}
+            </div>
+            <div className="export-row">
+              <b>스타일 파일</b>
+              <button
+                onClick={async () => {
+                  const { save } = await import("@tauri-apps/plugin-dialog");
+                  const st = styles.find((x) => x.id === styleId);
+                  const dest = await save({ defaultPath: `${st?.name ?? "스타일"}.gbstyle`, filters: [{ name: "글방 스타일", extensions: ["gbstyle"] }] });
+                  if (dest) await api.exportStyleFile(styleId, dest).then(() => say("스타일을 파일로 저장했습니다"), (e) => say(String(e)));
+                }}
+              >
+                이 스타일 내보내기…
+              </button>
+              <button
+                onClick={async () => {
+                  const { open: pickFile } = await import("@tauri-apps/plugin-dialog");
+                  const f = await pickFile({ filters: [{ name: "글방 스타일", extensions: ["gbstyle", "json"] }] });
+                  if (typeof f !== "string") return;
+                  try {
+                    const st = await api.importStyleFile(f);
+                    setStyles(await api.exportStyles());
+                    pickStyle(st.id);
+                    say(`‘${st.name}’ 스타일을 가져왔습니다`);
+                  } catch (e) {
+                    say(String(e));
+                  }
+                }}
+              >
+                가져오기…
+              </button>
+            </div>
             <p className="hint small">
               PDF는 인쇄 창이 열리면 왼쪽 아래 ‘PDF’ › ‘PDF로 저장’을 고르세요.
               Word(.docx)는 Pages·한글에서도 열립니다.
@@ -4046,6 +4249,12 @@ export function App() {
             <button onClick={() => (setGctx(null), newGroup(gctx.node.path))}>
               새 하위 그룹…
             </button>
+            <button onClick={() => (setGctx(null), void editGroupKeywords(gctx.node.path))}>
+              그룹 키워드…
+            </button>
+            <button onClick={() => (setGctx(null), void editGroupGoal(gctx.node.path))}>
+              그룹 목표…
+            </button>
             {tree && gctx.node.path.startsWith(tree.notes) && (
               <button onClick={() => (setGctx(null), void groupToProject(gctx.node.path))}>
                 프로젝트로 만들기
@@ -4116,6 +4325,11 @@ export function App() {
 
       {filterEdit && (
         <FilterEditor
+          scopes={[
+            ...(tree ? [{ path: tree.inbox, name: "문서함" }] : []),
+            ...(tree ? flatGroups(tree.groups, "") : []),
+            ...(tree?.projects ?? []).flatMap((p) => [{ path: p.main, name: `프로젝트: ${p.name}` }, ...flatGroups(p.groups, `${p.name} › `)]),
+          ]}
           value={filterEdit}
           onSave={(f) => void saveFilter(f)}
           onClose={() => setFilterEdit(null)}
@@ -4484,11 +4698,17 @@ function blankRule(t: FilterRule["t"]): FilterRule {
 }
 
 /** 필터 만들기·고치기 */
+function flatGroups(nodes: TreeNode[], prefix: string): { path: string; name: string }[] {
+  return nodes.flatMap((n) => [{ path: n.path, name: prefix + n.name }, ...flatGroups(n.children, `${prefix}${n.name} › `)]);
+}
+
 function FilterEditor({
   value,
   onSave,
   onClose,
+  scopes,
 }: {
+  scopes: { path: string; name: string }[];
   value: Filter;
   onSave(f: Filter): void;
   onClose(): void;
@@ -4521,6 +4741,17 @@ function FilterEditor({
           >
             <option value="all">아래 조건을 모두 만족</option>
             <option value="any">아래 조건 중 하나라도</option>
+          </select>
+        </label>
+        <label>
+          범위{" "}
+          <select value={f.scope ?? ""} onChange={(e) => setF({ ...f, scope: e.target.value || null })}>
+            <option value="">라이브러리 전체</option>
+            {scopes.map((x) => (
+              <option key={x.path} value={x.path}>
+                {x.name}
+              </option>
+            ))}
           </select>
         </label>
         {f.rules.map((r, i) => (

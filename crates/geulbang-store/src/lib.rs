@@ -158,6 +158,7 @@ mod tests {
             goal: None,
             notes: vec![],
             bookmarks: vec![],
+            published: vec![],
         }
     }
 
