@@ -408,7 +408,7 @@ export function FontPop({ x, font, size, lineHeight, paraSpace, lineWidth, headi
           <div className="fp-heading">
             <span>크기</span>
             <div className="fp-sizes">
-              {['S', 'M', 'L', 'XL', '2XL', '3XL', '4XL'].map((k) => (
+              {['S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL'].map((k) => (
                 <button key={k} className={headingSize === k ? 'on' : ''} onClick={() => onChange({ headingSize: k })} title={`# 제목 크기 ${k} (## ### 은 차례로 작게)`}>
                   {k}
                 </button>

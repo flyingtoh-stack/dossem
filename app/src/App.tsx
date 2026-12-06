@@ -141,17 +141,18 @@ interface Prefs extends EditorPrefs {
   headingFont?: string;
   /** 0.20.4 크기 맞춤을 한 번 했는가 */
   sized2004?: boolean;
+  uly2008?: boolean;
   dim2005?: boolean;
 }
-type HeadingSize = "S" | "M" | "L" | "XL" | "2XL" | "3XL" | "4XL";
+type HeadingSize = "S" | "M" | "L" | "XL" | "2XL" | "3XL" | "4XL" | "5XL";
 /** 제목 1 크기 배수 (2·3·4~6 단계는 차례로 작게) */
-const HEADING_SCALE: Record<HeadingSize, number> = { S: 1.25, M: 1.45, L: 1.7, XL: 1.95, "2XL": 2.2, "3XL": 2.5, "4XL": 2.8 };
+const HEADING_SCALE: Record<HeadingSize, number> = { S: 1.25, M: 1.45, L: 1.7, XL: 1.95, "2XL": 2.2, "3XL": 2.5, "4XL": 2.8, "5XL": 3.45 };
 const DEFAULT_PREFS: Prefs = {
   highlight: "off",
   marker: false,
   fixed: "off",
-  fontSize: 13,
-  lineHeight: 1.85,
+  fontSize: 15,
+  lineHeight: 1.8,
   previewLines: 2,
   libW: 220,
   listW: 280,
@@ -170,7 +171,7 @@ const DEFAULT_PREFS: Prefs = {
     annotations: true,
   },
   font: "serif",
-  paraSpace: 0.4,
+  paraSpace: 0,
   indent: 0,
   caret: 2,
   autoHideToolbar: true,
@@ -205,6 +206,15 @@ function loadPrefs(): Prefs {
     if (!v.dim2005) {
       v.highlight = "off";
       v.dim2005 = true;
+    }
+    // 0.20.8: 도쌤 요청 — Ulysses 화면을 재서 본문 크기(15)·줄 간격(1.8)·문단 간격(0)·제목 크기(5XL)를 한 번 맞춤
+    if (!v.uly2008) {
+      if (!v.fontSize || v.fontSize <= 13) v.fontSize = 15;
+      v.lineHeight = 1.8;
+      v.paraSpace = 0;
+      v.headingSize = "5XL";
+      v.uly2008 = true;
+      v.sized2004 = true;
     }
     if (!v.sized2004) {
       v.fontSize = 13;
@@ -320,7 +330,26 @@ export function App() {
   const [shareBusy, setShareBusy] = useState(false);
   const [openWithOpen, setOpenWithOpen] = useState(false);
   const [exStylePop, setExStylePop] = useState(false);
-  const [pvDark, setPvDark] = useState(false);
+  /** 내보내기 창을 앱 창 가득 (초록 단추) */
+  const [exZoom, setExZoom] = useState(false);
+  // 내보내기 미리보기 밤(어둡게) — Ulysses처럼 쪽 자체를 어둡게 (기억)
+  const [pvDark, setPvDarkRaw] = useState(() => {
+    try {
+      return localStorage.getItem("gb.pvDark") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setPvDark = (f: (x: boolean) => boolean) =>
+    setPvDarkRaw((x) => {
+      const v = f(x);
+      try {
+        localStorage.setItem("gb.pvDark", v ? "1" : "0");
+      } catch {
+        /* 저장 못 해도 화면은 바뀜 */
+      }
+      return v;
+    });
   /** 내보내기 창 위 발행 계정 탭 */
   const [pubAccounts, setPubAccounts] = useState<{ id: string; name: string }[]>([]);
   const [publishAccount, setPublishAccount] = useState<string | undefined>(undefined);
@@ -458,9 +487,14 @@ export function App() {
   const [styles, setStyles] = useState<ExportStyle[]>([]);
   const [styleId, setStyleId] = useState<string>(() => {
     try {
-      return localStorage.getItem("gb.exportStyle") ?? "builtin:serif";
+      // 0.20.8: 도쌤 요청 — 내보내기를 Ulysses 기본 PDF처럼 (고딕·검은 글씨) 한 번 맞춤
+      if (!localStorage.getItem("gb.ex2008")) {
+        localStorage.setItem("gb.ex2008", "1");
+        localStorage.setItem("gb.exportStyle", "builtin:sans");
+      }
+      return localStorage.getItem("gb.exportStyle") ?? "builtin:sans";
     } catch {
-      return "builtin:serif";
+      return "builtin:sans";
     }
   });
   const [styleEdit, setStyleEdit] = useState<ExportStyle | null>(null);
@@ -628,8 +662,9 @@ export function App() {
       const f = HEADING_SCALE[prefs.headingSize ?? "4XL"];
       const st = document.documentElement.style;
       st.setProperty("--h1", `${f}em`);
-      st.setProperty("--h2", `${(1 + (f - 1) * 0.34).toFixed(3)}em`);
-      st.setProperty("--h3", `${(1 + (f - 1) * 0.2).toFixed(3)}em`);
+      // Ulysses 화면을 재 보니 ## 제목 ≈ 본문 2배, # 제목 ≈ 3.4배
+      st.setProperty("--h2", `${(1 + (f - 1) * 0.43).toFixed(3)}em`);
+      st.setProperty("--h3", `${(1 + (f - 1) * 0.24).toFixed(3)}em`);
       st.setProperty("--h4", `${(1 + (f - 1) * 0.1).toFixed(3)}em`);
       st.setProperty("--heading-font", prefs.headingFont ? fontCss(prefs.headingFont) : "inherit");
     }
@@ -4308,7 +4343,7 @@ export function App() {
             <label>
               제목 크기 (#){" "}
               <select value={prefs.headingSize ?? "4XL"} onChange={(e) => setPrefs({ ...prefs, headingSize: e.target.value as HeadingSize })}>
-                {(["S", "M", "L", "XL", "2XL", "3XL", "4XL"] as const).map((k) => (
+                {(["S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"] as const).map((k) => (
                   <option key={k} value={k}>
                     {k}
                   </option>
@@ -4772,9 +4807,26 @@ export function App() {
       {exportOpen && (
         <div className="overlay" onMouseDown={() => setExportOpen(false)}>
           {!exAdv ? (
-          <div className={`panel export-simple${pvDark ? " pv-dark" : ""}`} onMouseDown={(e) => (e.stopPropagation(), setExMore(false), setExStylePop(false))} role="dialog" aria-label="내보내기">
+          <div className={`panel export-simple${pvDark ? " pv-dark" : ""}${exZoom ? " exs-zoomed" : ""}`} onMouseDown={(e) => (e.stopPropagation(), setExMore(false), setExStylePop(false))} role="dialog" aria-label="내보내기">
             <div className="exs-top">
-              <button className={`exs-round${pvDark ? " on" : ""}`} title="미리보기 배경 밝게·어둡게" onClick={() => setPvDark((x) => !x)}>
+              {/* 맥 창 단추 (Ulysses 내보내기 창처럼): 닫기 · 앱 창 내리기 · 크게 */}
+              <span className="traffic">
+                <button className="tl tl-close" title="닫기 (esc)" aria-label="닫기" onClick={() => setExportOpen(false)}>
+                  <svg viewBox="0 0 12 12"><path d="M3.5 3.5l5 5M8.5 3.5l-5 5" /></svg>
+                </button>
+                <button
+                  className="tl tl-min"
+                  title="창 내리기 (Dock으로)"
+                  aria-label="창 내리기"
+                  onClick={() => void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().minimize()).catch(() => undefined)}
+                >
+                  <svg viewBox="0 0 12 12"><path d="M3 6h6" /></svg>
+                </button>
+                <button className="tl tl-zoom" title={exZoom ? "원래 크기로" : "크게 (창 가득)"} aria-label="크게" onClick={() => setExZoom((x) => !x)}>
+                  <svg viewBox="0 0 12 12"><path d="M3 6h6M6 3v6" /></svg>
+                </button>
+              </span>
+              <button className={`exs-round${pvDark ? " on" : ""}`} title={pvDark ? "미리보기 낮 (흰 쪽)" : "미리보기 밤 (어두운 쪽)"} onClick={() => setPvDark((x) => !x)}>
                 <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
                   <circle cx="10" cy="10" r="3.4" />
                   <path d="M10 1.8v2M10 16.2v2M1.8 10h2M16.2 10h2M4.2 4.2l1.4 1.4M14.4 14.4l1.4 1.4M4.2 15.8l1.4-1.4M14.4 5.6l1.4-1.4" />
