@@ -27,3 +27,11 @@ test('자주 쓰는 크기에 붙는다', () => {
   assert.equal(snapWidth(41), 41);
   assert.equal(snapWidth(3), 10);
 });
+
+import { needsScroll } from '../src/scrollbars.ts';
+test('스크롤 막대: 여백만으로 넘치면 숨기고, 글이 넘칠 때만', () => {
+  // 창 800, 위 30·아래 360 여백, 글 500 → 넘치지 않음
+  assert.equal(needsScroll(30 + 500 + 360, 30, 360, 800), false);
+  // 글 1200 → 넘침
+  assert.equal(needsScroll(30 + 1200 + 360, 30, 360, 800), true);
+});

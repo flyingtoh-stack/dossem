@@ -1060,8 +1060,9 @@ body.gb-img-moving, body.gb-img-moving * { cursor: grabbing !important; }
 .gb-img-both-line .gb-img[data-a='both'] .gb-img-bar { left: 50%; transform: translateX(-50%); }
 .cm-line.gb-wrap-both { column-count: 2; column-fill: balance; }
 .gb-img img { box-shadow: none; }
-/* 0.20.11 본문 스크롤 막대: 평소엔 숨김, 스크롤할 때·오른쪽 끝에 마우스를 댈 때만 가늘게 (Ulysses처럼) */
+/* 0.20.11 본문 스크롤 막대: 글이 창보다 길어 실제로 넘칠 때만 보임 (위·아래 여백만으로는 안 보임, Ulysses처럼) */
 .editor-host .cm-scroller::-webkit-scrollbar, .glue::-webkit-scrollbar { width: 0; height: 0; background: transparent; }
-.editor-host .cm-scroller.sb-on::-webkit-scrollbar, .glue.sb-on::-webkit-scrollbar { width: 9px; }
-.editor-host .cm-scroller.sb-on::-webkit-scrollbar-thumb, .glue.sb-on::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 32%, transparent); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
-.editor-host .cm-scroller.sb-on::-webkit-scrollbar-track, .glue.sb-on::-webkit-scrollbar-track { background: transparent; }
+.editor-host .cm-scroller.sb-need::-webkit-scrollbar, .glue.sb-need::-webkit-scrollbar { width: 11px; }
+.editor-host .cm-scroller.sb-need::-webkit-scrollbar-thumb, .glue.sb-need::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 30%, transparent); border-radius: 6px; border: 3px solid transparent; background-clip: padding-box; }
+.editor-host .cm-scroller.sb-need::-webkit-scrollbar-thumb:hover, .glue.sb-need::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text) 45%, transparent); }
+.editor-host .cm-scroller.sb-need::-webkit-scrollbar-track, .glue.sb-need::-webkit-scrollbar-track { background: transparent; }
