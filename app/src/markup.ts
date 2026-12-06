@@ -1,6 +1,6 @@
 // 에디터 실시간 마크업: Rust 해석기(WASM)가 준 결과로 꾸민다. 한글 조합 중에는 다시 해석하지 않는다.
-import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { Prec, RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
+import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, layer, RectangleMarker, type DecorationSet, type ViewUpdate } from '@codemirror/view';
+import { EditorSelection, Prec, RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
 import { MathWidget } from './rich';
 import init, { analyze, sentences, text_stats } from './wasm/geulbang_markup_wasm.js';
 
@@ -472,7 +472,8 @@ export function focusMode(getHighlight: () => Highlight, getMarker: () => boolea
           }
         }
         if (getMarker()) b.add(line.from, line.from, lineMarker);
-        if (mode !== 'off' && doc.length > 0) {
+        // 커서가 빈 줄에 있으면 흐리게 하지 않는다 (글 전체가 흐려져 안 보이던 문제)
+        if (mode !== 'off' && doc.length > 0 && line.text.trim()) {
           // 범위를 줄 꾸밈과 겹치지 않게 차례로
           const ranges: [number, number][] = [];
           if (keepFrom > 0) ranges.push([0, keepFrom]);
@@ -533,3 +534,36 @@ export function linkClick(onOpen: (url: string) => void): Extension {
     },
   });
 }
+
+
+// ---------- 한글 조합 중 파란 밑줄 (Ulysses처럼) ----------
+// 글 내용·꾸밈은 건드리지 않고 따로 그리는 층(layer)에만 그린다 — 조합을 방해하지 않게.
+const composeStart = new WeakMap<EditorView, number>();
+export const composeUnderline: Extension = [
+  EditorView.domEventHandlers({
+    compositionstart(_e, view) {
+      composeStart.set(view, view.state.selection.main.from);
+      return false;
+    },
+    compositionend(_e, view) {
+      composeStart.delete(view);
+      return false;
+    },
+  }),
+  layer({
+    above: true,
+    class: 'gb-compose-layer',
+    update: (u) => u.docChanged || u.selectionSet || u.viewportChanged || u.focusChanged || u.transactions.length > 0,
+    markers(view) {
+      const a = composeStart.get(view);
+      if (a == null || !view.composing) return [];
+      const b = view.state.selection.main.head;
+      if (b <= a || b > view.state.doc.length) return [];
+      try {
+        return RectangleMarker.forRange(view, 'gb-compose-ul', EditorSelection.range(a, b));
+      } catch {
+        return [];
+      }
+    },
+  }),
+];
