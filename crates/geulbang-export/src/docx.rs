@@ -473,7 +473,10 @@ pub(crate) mod tests {
 
     /// 1×1 PNG
     pub(crate) fn tempfile_png() -> std::path::PathBuf {
-        let p = std::env::temp_dir().join(format!("gb-test-{}.png", std::process::id()));
+        // 시험이 함께 돌아도 서로 지우지 않게 부를 때마다 다른 이름
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let p = std::env::temp_dir().join(format!("gb-test-{}-{n}.png", std::process::id()));
         std::fs::write(&p, PNG_1X1).unwrap();
         p
     }
