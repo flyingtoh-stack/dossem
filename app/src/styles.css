@@ -1066,3 +1066,6 @@ body.gb-img-moving, body.gb-img-moving * { cursor: grabbing !important; }
 .editor-host .cm-scroller.sb-need::-webkit-scrollbar-thumb, .glue.sb-need::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 30%, transparent); border-radius: 6px; border: 3px solid transparent; background-clip: padding-box; }
 .editor-host .cm-scroller.sb-need::-webkit-scrollbar-thumb:hover, .glue.sb-need::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text) 45%, transparent); }
 .editor-host .cm-scroller.sb-need::-webkit-scrollbar-track, .glue.sb-need::-webkit-scrollbar-track { background: transparent; }
+/* 0.20.12 본문 좌우 여백을 늘 같게, 최소 여백(창 폭 8%·48px 이상)을 남김 */
+.editor-host .cm-content { width: min(var(--line-width), calc(100% - 2 * max(8%, 48px))) !important; margin-left: auto !important; margin-right: auto !important; }
+.glue .editor-host .cm-content { width: min(var(--line-width), calc(100% - 2 * max(8%, 48px))) !important; }
