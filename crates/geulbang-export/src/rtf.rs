@@ -99,8 +99,8 @@ pub fn rtf(sheets: &[&str], style: &ExportStyle) -> String {
             BlockKind::Heading { level } => {
                 let hs = (size as f32
                     * match level {
-                        1 => 1.75,
-                        2 => 1.35,
+                        1 => 2.3,
+                        2 => 1.6,
                         3 => 1.15,
                         _ => 1.0,
                     })

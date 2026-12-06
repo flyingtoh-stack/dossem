@@ -6,7 +6,7 @@ import { clearPages, renderPages } from './paged';
 
 type Fmt = 'pdf' | 'docx' | 'epub' | 'rtf' | 'html' | 'md' | 'textpack' | 'txt';
 
-export function ExportPreview({ format, styleId, author, target }: { format: Fmt; styleId: string; author: string; target(): { paths: string[]; title: string; more?: boolean } }) {
+export function ExportPreview({ format, styleId, author, target, fit }: { format: Fmt; styleId: string; author: string; target(): { paths: string[]; title: string; more?: boolean }; /** 쪽을 창 너비에 꽉 맞춤 (간단 화면, Ulysses처럼) */ fit?: boolean }) {
   const paged = !['md', 'txt', 'textpack'].includes(format);
   const [spread, setSpread] = useState(false);
   const [pages, setPages] = useState(0);
@@ -53,10 +53,29 @@ export function ExportPreview({ format, styleId, author, target }: { format: Fmt
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   useEffect(() => () => clearPages(), []);
+  // 쪽을 미리보기 너비에 꽉 맞추기 (창 크기가 바뀌어도)
+  useEffect(() => {
+    const el = box.current;
+    if (!fit || !done || !el) return;
+    const apply = () => {
+      const pages = el.querySelector<HTMLElement>('.pagedjs_pages');
+      const page = el.querySelector<HTMLElement>('.pagedjs_page');
+      if (!pages || !page) return;
+      pages.style.zoom = '1';
+      const w = page.offsetWidth;
+      if (!w) return;
+      const z = Math.max(0.2, Math.min(2, (el.clientWidth - 2) / (spread ? w * 2 : w)));
+      pages.style.zoom = String(z);
+    };
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fit, done, spread, pages]);
 
   return (
     <div className="export-preview">
-      <div className="pv-bar">
+      <div className="pv-bar" hidden={fit}>
         <span className="hint small">{busy ? (paged ? '쪽을 나누는 중…' : '만드는 중…') : paged ? `${pages}쪽${t.more ? ' (앞 시트 3개만 미리보기)' : ''}` : `${text.length.toLocaleString()}자${t.more ? ' (앞 시트 3개만)' : ''}`}</span>
         <span className="grow" />
         {paged && (
@@ -66,7 +85,7 @@ export function ExportPreview({ format, styleId, author, target }: { format: Fmt
         )}
       </div>
       {paged && text && !busy && !done && <p className="hint small">{text}</p>}
-      {paged ? <div ref={box} className={`pv-pages${spread ? ' spread' : ''}${done ? ' done' : ''}`} /> : <pre className="pv-text">{text}</pre>}
+      {paged ? <div ref={box} className={`pv-pages${spread ? ' spread' : ''}${done ? ' done' : ''}${fit ? ' fit' : ''}`} /> : <pre className="pv-text">{text}</pre>}
     </div>
   );
 }
