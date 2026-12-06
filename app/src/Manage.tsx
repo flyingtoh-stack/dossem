@@ -221,6 +221,7 @@ export const TOOLS: [string, string][] = [
   ['nav', '뒤로·앞으로'],
   ['quick', '빠르게 열기'],
   ['ai', '쓰기 도구 ✦'],
+  ['font', '글꼴 (가)'],
   ['bold', '굵게'],
   ['italic', '기울임'],
   ['link', '링크'],
@@ -327,6 +328,75 @@ export function BackupDialog({ onClose, onTaken, say }: { onClose(): void; onTak
             {pick.length ? `${pick.length}개 문서함으로 되살리기` : '되살리기'}
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- 글꼴 창 (도구 막대 ‘가’) ----------
+export function FontPop({ x, font, size, lineHeight, lineWidth, fonts, fontCss, onChange, onClose }: { x: number; font: string; size: number; lineHeight: number; lineWidth: number; fonts: { label: string; family: string }[] | null; fontCss(f: string): string; onChange(p: { font?: string; fontSize?: number; lineHeight?: number; lineWidth?: number }): void; onClose(): void }) {
+  const [q, setQ] = useState('');
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
+  const base: [string, string][] = [
+    ['serif', '명조 (바탕)'],
+    ['sans', '고딕'],
+    ['mono', '고정폭'],
+    ['ggbatang', '경기천년바탕'],
+    ['ggtitle', '경기천년제목'],
+  ];
+  const sys = (fonts ?? []).filter((f) => f.label.toLowerCase().includes(q.trim().toLowerCase()));
+  const step = (label: string, value: string, minus: () => void, plus: () => void) => (
+    <div className="fp-step">
+      <span>{label}</span>
+      <button onClick={minus} aria-label={`${label} 줄이기`}>
+        −
+      </button>
+      <b>{value}</b>
+      <button onClick={plus} aria-label={`${label} 늘리기`}>
+        +
+      </button>
+    </div>
+  );
+  return (
+    <div className="ctx-back" onMouseDown={onClose}>
+      <div className="font-pop" style={{ left: Math.max(8, Math.min(x - 150, window.innerWidth - 330)) }} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="글꼴">
+        <div className="fp-head">
+          <b>글꼴</b>
+          <span className="grow" />
+          <button onClick={onClose} aria-label="닫기">
+            ✕
+          </button>
+        </div>
+        <div className="fp-list">
+          {base.map(([k, label]) => (
+            <button key={k} className={font === k ? 'on' : ''} style={{ fontFamily: fontCss(k) }} onClick={() => onChange({ font: k })}>
+              {font === k ? '✓ ' : ''}
+              {label}
+              <span>가나다 Abc</span>
+            </button>
+          ))}
+          <input className="fp-find" placeholder={fonts ? `설치된 글꼴 ${fonts.length}개에서 찾기` : '설치된 글꼴 읽는 중…'} value={q} onChange={(e) => setQ(e.target.value)} />
+          {sys.slice(0, 200).map((f) => {
+            const k = `sys:${f.family}`;
+            return (
+              <button key={k} className={font === k ? 'on' : ''} style={{ fontFamily: fontCss(k) }} onClick={() => onChange({ font: k })}>
+                {font === k ? '✓ ' : ''}
+                {f.label}
+                <span>가나다 Abc</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="fp-steps">
+          {step('크기', `${size}px`, () => onChange({ fontSize: Math.max(11, size - 1) }), () => onChange({ fontSize: Math.min(30, size + 1) }))}
+          {step('줄 높이', lineHeight.toFixed(2), () => onChange({ lineHeight: Math.max(1.2, +(lineHeight - 0.05).toFixed(2)) }), () => onChange({ lineHeight: Math.min(2.6, +(lineHeight + 0.05).toFixed(2)) }))}
+          {step('행 폭', `${lineWidth}em`, () => onChange({ lineWidth: Math.max(24, lineWidth - 2) }), () => onChange({ lineWidth: Math.min(60, lineWidth + 2) }))}
+        </div>
+        <p className="hint small">에디터 글꼴입니다. 내보내기 글꼴은 내보내기 › 스타일에서 정합니다.</p>
       </div>
     </div>
   );
