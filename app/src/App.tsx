@@ -1500,6 +1500,26 @@ export function App() {
   const dropRef = useRef<(paths: string[], at?: { x: number; y: number }) => void>(() => {});
   dropRef.current = (paths: string[], at?: { x: number; y: number }) => {
     void (async () => {
+      // 파일 경로 없이 온 끌기 (도쌤 카탈로그·Safari·Chrome 등): 맥 끌기 클립보드에서 그림을 꺼낸다
+      if (!paths.length) {
+        if (!current) return say("그림을 넣을 시트를 먼저 여세요");
+        const g = await api.dragGrab();
+        let files = g.files;
+        if (!files.length)
+          for (const u of g.urls) {
+            try {
+              files = [await api.fetchImage(u)];
+              break;
+            } catch {
+              /* 다음 주소 */
+            }
+          }
+        if (!files.length)
+          return say(
+            `끌어 온 그림을 받지 못했습니다. 그 앱에서 그림을 복사(⌘C)한 뒤 본문에 ⌘V로 붙여 넣어 주세요. [받은 형식: ${g.types.slice(0, 8).join(", ") || "없음"}]`,
+          );
+        paths = files;
+      }
       const imgs = paths.filter((p) =>
         /\.(png|jpe?g|gif|webp|svg|heic|bmp)$/i.test(p),
       );
@@ -1538,7 +1558,8 @@ export function App() {
         .onDragDropEvent((e) => {
           if (e.payload.type === "drop") {
             // 놓은 위치 (물리 픽셀 → 화면 좌표)
-            const r = window.devicePixelRatio || 1;
+            // 맥은 위치가 이미 화면 좌표(포인트)로 온다. 다른 OS는 물리 픽셀 → 나눔
+            const r = /Mac/i.test(navigator.userAgent) ? 1 : window.devicePixelRatio || 1;
             const p = e.payload.position;
             dropRef.current(e.payload.paths, p ? { x: p.x / r, y: p.y / r } : undefined);
           }

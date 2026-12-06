@@ -197,10 +197,11 @@ pub(crate) fn image_look(cap: Option<&str>) -> (ImgLook, Option<&str>) {
             rest = after;
             continue;
         }
+        // both(가운데 + 양옆 글)는 내보낼 때 가운데로, 예전 wrap-left/right는 왼쪽·오른쪽
         let a = match word.strip_prefix("a=") {
-            Some("left") => Some("left"),
-            Some("center") => Some("center"),
-            Some("right") => Some("right"),
+            Some("left") | Some("wrap-left") => Some("left"),
+            Some("center") | Some("both") => Some("center"),
+            Some("right") | Some("wrap-right") => Some("right"),
             _ => None,
         };
         if a.is_some() {
@@ -412,9 +413,22 @@ fn inline_html(line: &str, notes: &mut Vec<String>) -> String {
             InlineKind::Image => {
                 let (src, cap) = split_image(extra.unwrap_or(""));
                 let (look, cap) = image_look(cap);
+                // 100%보다 작은 왼쪽·오른쪽 그림은 글이 옆으로 흐르게 (편집 화면과 같게)
+                let float = match (look.w, look.a) {
+                    (Some(w), a) if w < 100 && a != Some("center") => {
+                        let side = a.unwrap_or("left");
+                        let m = if side == "right" {
+                            "0 0 .6em 1.2em"
+                        } else {
+                            "0 1.2em .6em 0"
+                        };
+                        format!(";float:{side};margin:{m}")
+                    }
+                    _ => String::new(),
+                };
                 let size = look
                     .w
-                    .map(|w| format!(" style=\"width:{w}%\""))
+                    .map(|w| format!(" style=\"width:{w}%{float}\""))
                     .unwrap_or_default();
                 let img = format!("<img src=\"{}\" alt=\"{}\"{size}>", esc(src), esc(text));
                 let align = look
@@ -426,6 +440,7 @@ fn inline_html(line: &str, notes: &mut Vec<String>) -> String {
                         "<figure{align}>{img}<figcaption>{}</figcaption></figure>",
                         esc(c)
                     )),
+                    (None, Some(_)) if !float.is_empty() => out.push_str(&img),
                     (None, Some(a)) => out.push_str(&format!(
                         "<span class=\"img-line\" style=\"display:block;text-indent:0;text-align:{a}\">{img}</span>"
                     )),
@@ -685,6 +700,13 @@ mod tests {
             "{h}"
         );
         assert_eq!(image_look(Some("w=500")).0.w, Some(100));
+        // 글 두르기: 왼쪽·오른쪽 작은 그림은 float, 가운데+양옆(both)은 가운데
+        let h = to_html("![](a.png \"w=40 a=right\")");
+        assert!(h.contains("width:40%;float:right"), "{h}");
+        let h = to_html("![](a.png \"w=40\")");
+        assert!(h.contains("width:40%;float:left"), "{h}");
+        assert_eq!(image_look(Some("w=30 a=both")).0.a, Some("center"));
+        assert_eq!(image_look(Some("w=30 a=both")).1, None);
     }
 
     #[test]

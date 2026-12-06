@@ -44,5 +44,7 @@ tempfile = "3"
 # 맥 공유(AirDrop·메시지·Mail…)·다음으로 열기
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSString", "NSURL", "NSGeometry", "NSThread"] }
-objc2-app-kit = { version = "0.3", features = ["NSSharingService", "NSWorkspace", "NSResponder", "NSView"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSString", "NSURL", "NSGeometry", "NSThread", "NSData", "NSDictionary", "NSOperation", "NSError", "block2"] }
+objc2-app-kit = { version = "0.3", features = ["NSSharingService", "NSWorkspace", "NSResponder", "NSView", "NSPasteboard", "NSPasteboardItem", "NSFilePromiseReceiver", "NSBitmapImageRep", "NSImageRep", "block2"] }
+# 끌어 온 그림의 약속된 파일 받기
+block2 = "0.6"

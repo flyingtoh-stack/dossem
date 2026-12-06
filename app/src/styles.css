@@ -1028,3 +1028,35 @@ body.gb-img-moving, body.gb-img-moving * { cursor: grabbing !important; }
 .exs-top .tl-zoom { background: #28c840; }
 /* 크게: 앱 창 가득 (맨 위는 맥 창 단추 자리를 비워 둠) */
 .panel.export-simple.exs-zoomed { position: fixed; top: 40px; left: 8px; right: 8px; bottom: 8px; width: auto; height: auto; max-width: none; max-height: none; }
+/* 원문을 숨기므로 못 불러온 그림은 자리 표시 */
+.gb-img.broken { display: block; min-width: 220px; padding: 10px 12px; border: 1px dashed var(--line); color: var(--muted); font: 12.5px/1.5 var(--sans); }
+.gb-img.broken::before { content: attr(data-missing); }
+.gb-img.broken img { display: none; }
+/* 0.20.9 본문 그림 글 두르기 (도쌤 글방 v1과 같게) */
+.gb-img { display: inline-block; width: auto; vertical-align: top; line-height: 0; margin: 6px 0; border-radius: 8px; user-select: none; }
+.gb-img img { border-radius: 8px; display: block; max-width: 100%; }
+.gb-img.sized img { width: 100%; height: auto; }
+.gb-img[data-a='center'] { display: block; width: fit-content; margin-left: auto; margin-right: auto; }
+.gb-img[data-a='right'] { display: block; width: fit-content; margin-left: auto; margin-right: 0; }
+.gb-img.sized[data-a='center'], .gb-img.sized[data-a='right'] { width: auto; }
+.gb-img[data-float='left'] { display: block; float: left; margin: 4px 1.2em 8px 0; }
+.gb-img[data-float='right'] { display: block; float: right; margin: 4px 0 8px 1.2em; }
+.gb-img .gb-img-bar { line-height: normal; }
+.gb-img[data-float='left'] .gb-img-bar, .gb-img[data-a='left']:not([data-float]) .gb-img-bar { left: 0; transform: none; }
+.gb-img[data-a='right'] .gb-img-bar { left: auto; right: 0; transform: none; }
+.gb-img-bar button { font-size: 13px; }
+.gb-img-bar button.on { background: #3b8cff; color: #fff; font-weight: 600; }
+/* 손잡이: 네 모서리 네모 (v1) */
+.gb-img-grip { display: none; width: 14px; height: 14px; border-radius: 3px; background: #3b8cff; border: 2px solid var(--bg); }
+.gb-img-grip.nw { left: -7px; top: -7px; bottom: auto; right: auto; cursor: nwse-resize; }
+.gb-img-grip.ne { right: -7px; top: -7px; bottom: auto; left: auto; cursor: nesw-resize; }
+.gb-img-grip.sw { left: -7px; bottom: -7px; top: auto; right: auto; cursor: nesw-resize; }
+.gb-img-grip.se { right: -7px; bottom: -7px; top: auto; left: auto; cursor: nwse-resize; }
+.gb-img.active { outline: 2px solid #3b8cff; }
+.gb-img-size { left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); font-weight: 600; }
+/* 가운데 + 양옆 글: 그림 줄은 높이 없이 띄우고, 아래 문단들을 두 단으로 */
+.cm-line.gb-img-both-line { position: relative; height: 0; padding-top: 0; padding-bottom: 0; line-height: 0; overflow: visible; z-index: 2; }
+.gb-img-both-line .gb-img[data-a='both'] { position: absolute; left: 50%; top: 4px; transform: translateX(-50%); margin: 0; display: block; }
+.gb-img-both-line .gb-img[data-a='both'] .gb-img-bar { left: 50%; transform: translateX(-50%); }
+.cm-line.gb-wrap-both { column-count: 2; column-fill: balance; }
+.gb-img img { box-shadow: none; }

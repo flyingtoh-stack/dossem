@@ -8,6 +8,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { searchKeymap, search, openSearchPanel } from '@codemirror/search';
 import { parse, reparseNow, composeUnderline, liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, selectionSpaces, type Highlight, type Fixed, type Stats, type Line } from './markup';
 import { paragraphNumbers } from './paragraphs';
+import { imageBothLayout } from './imageBoth';
 import { codeHighlight, htmlHasFormatting, htmlToMarkdown, mathView, type MarkSet } from './rich';
 
 export interface EditorPrefs {
@@ -276,6 +277,7 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
         }),
         linkClick((u) => extra.current.onOpenUrl?.(u)),
         composeUnderline,
+        imageBothLayout,
         // 거품(링크·각주·주석·그림)을 누르면 편집 창
         EditorView.domEventHandlers({
           mousedown(e, v) {
