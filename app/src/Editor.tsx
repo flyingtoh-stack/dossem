@@ -6,7 +6,7 @@ import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, search, openSearchPanel } from '@codemirror/search';
-import { parse, liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, selectionSpaces, type Highlight, type Fixed, type Stats, type Line } from './markup';
+import { parse, reparseNow, liveMarkup, focusMode, fixedScroll, linkClick, tableView, tableArrows, selectionSpaces, type Highlight, type Fixed, type Stats, type Line } from './markup';
 import { paragraphNumbers } from './paragraphs';
 import { codeHighlight, htmlHasFormatting, htmlToMarkdown, mathView, type MarkSet } from './rich';
 
@@ -161,6 +161,13 @@ function tableEnter(view: EditorView, force = false): boolean {
 /** 표 줄의 칸 수 (`\|`는 칸 나눔 아님) */
 function rowCellCount(t: string): number {
   return t.trim().replace(/\\\|/g, 'x').split('|').length - 2;
+}
+
+/** 한글 조합 중이면 끝낸다 (맥: 마지막 글자가 조합 중으로 남아 있으면 도구 막대 마크업이 덮이거나 안 보임) */
+function endCompose(v: EditorView) {
+  if (!v.composing) return;
+  v.contentDOM.blur();
+  v.focus();
 }
 
 /** 목록 이어 쓰기: 목록 줄에서 ⏎ 하면 같은 기호로 다음 줄, 빈 항목에서 ⏎ 하면 목록 끝 */
@@ -359,6 +366,9 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
       // 켜고 끄기: 고른 글(또는 커서)이 이미 그 표시 안에 있으면 표시를 지우고, 아니면 감싼다
       const v = view.current;
       if (!v) return;
+      endCompose(v);
+      // 바꾼 뒤 꾸밈을 바로 새로 (조합 상태가 남아 있어도 굵게·기울임이 보이게)
+      setTimeout(() => view.current === v && reparseNow(v), 0);
       const st = v.state;
       const sel = st.selection.main;
       const line = st.doc.lineAt(sel.from);
@@ -443,6 +453,7 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
     link() {
       const v = view.current;
       if (!v) return;
+      endCompose(v);
       const st = v.state;
       const sel = st.selection.main;
       const line = st.doc.lineAt(sel.head);
@@ -489,6 +500,8 @@ export function Editor({ path, text, prefs, onSave, onStats, onCursor, imageSrc,
     lineFormat(prefix) {
       const v = view.current;
       if (!v) return;
+      endCompose(v);
+      setTimeout(() => view.current === v && reparseNow(v), 0);
       const st = v.state;
       const sel = st.selection.main;
       const a = st.doc.lineAt(sel.from).number;
