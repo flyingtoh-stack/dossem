@@ -368,8 +368,20 @@ impl AppState {
         list.insert(0, file.to_string());
         list.truncate(200);
         self.write_opened(&list)?;
-        self.reindex()?;
+        self.index_one_file(file);
         Ok(file.into())
+    }
+
+    /// 파일 하나만 찾기 색인에 넣기 (전체 다시 색인하지 않음)
+    fn index_one_file(&self, file: &str) {
+        if let Ok(doc) = self.load_file(file) {
+            let (title, _) = geulbang_markup::title_and_preview(&doc.text, 0);
+            self.index.lock().unwrap().upsert(file, &title, &doc.text);
+            self.paths
+                .lock()
+                .unwrap()
+                .insert(file.to_string(), PathBuf::from(file));
+        }
     }
 
     /// ‘파일 열기’ 목록에서 빼기 (파일은 그대로)

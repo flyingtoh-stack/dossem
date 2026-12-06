@@ -943,6 +943,14 @@ export function App() {
   /** 휴지통으로 (여러 개 가능). 아래에 ‘되돌리기’ 알림 */
   const deleteSheets = async (paths: string[]) => {
     if (!paths.length || place?.kind === "trash") return;
+    // ‘파일 열기’에서는 파일을 지우지 않고 목록에서만 뺀다 (Ulysses ✕)
+    if (place?.kind === "opened") {
+      for (const p of paths) await api.closeFile(p);
+      if (current && paths.includes(current.path)) setCurrent(null);
+      setPicked([]);
+      await reloadRows();
+      return say(paths.length > 1 ? `${paths.length}개를 ‘파일 열기’에서 뺐습니다 (파일은 그대로)` : "‘파일 열기’에서 뺐습니다 (파일은 그대로)");
+    }
     await editor.current?.flush();
     const order = visibleRows.map((r) => r.path);
     const lastIdx = Math.max(...paths.map((p) => order.indexOf(p)));
@@ -2153,6 +2161,8 @@ export function App() {
   const pick = (p: Place) => {
     setPlace(p);
     setFilter("");
+    setFilterKw(null);
+    setKwPop(false);
     setPicked([]);
   };
 
@@ -3479,8 +3489,27 @@ export function App() {
                 const has = !!editor.current?.selection().text;
                 const w = (a: string, z?: string) => () => editor.current?.wrap(a, z);
                 showMenu(e, [
-                  { label: "잘라내기", key: "⌘X", off: !has, run: () => document.execCommand("cut") },
-                  { label: "복사하기", key: "⌘C", off: !has, run: () => document.execCommand("copy") },
+                  {
+                    label: "잘라내기",
+                    key: "⌘X",
+                    off: !has,
+                    run: async () => {
+                      const sel = editor.current?.selection();
+                      if (!sel?.text) return;
+                      await navigator.clipboard.writeText(sel.text);
+                      editor.current?.replaceRange(sel.from, sel.to, "");
+                    },
+                  },
+                  {
+                    label: "복사하기",
+                    key: "⌘C",
+                    off: !has,
+                    run: async () => {
+                      const t = editor.current?.selection().text;
+                      if (t) await navigator.clipboard.writeText(t);
+                      editor.current?.focus();
+                    },
+                  },
                   {
                     label: "붙여넣기",
                     key: "⌘V",
@@ -4400,6 +4429,8 @@ export function App() {
                   setPrefs({
                     ...prefs,
                     highlight: e.target.value as Prefs["highlight"],
+                    // 고르면 타자기 모드도 켜짐 (끈 채로 고르면 아무 일도 없어 보이므로)
+                    typewriterOff: false,
                   })
                 }
               >
@@ -4417,6 +4448,8 @@ export function App() {
                   setPrefs({
                     ...prefs,
                     fixed: e.target.value as Prefs["fixed"],
+                    // 고르면 타자기 모드도 켜짐 (끈 채로 고르면 아무 일도 없어 보이므로)
+                    typewriterOff: false,
                   })
                 }
               >
