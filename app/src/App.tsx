@@ -104,6 +104,12 @@ interface Prefs extends EditorPrefs {
   customTheme?: ThemeColors | null;
   /** 도구 막대에서 숨긴 단추 */
   hiddenTools?: string[];
+  sectionOrder?: string[];
+  /** 어두운 테마에서도 에디터는 밝게 */
+  editorLight?: boolean;
+  /** 그림 미리보기 높이(줄 수, 0이면 제한 없음)·흑백 */
+  imgLines?: number;
+  imgGray?: boolean;
 }
 const DEFAULT_PREFS: Prefs = {
   highlight: "off",
@@ -440,6 +446,8 @@ export function App() {
     const dark = applyTheme(preset);
     document.documentElement.dataset.theme =
       dark === null ? prefs.theme : dark ? "dark" : "light";
+    document.documentElement.style.setProperty("--img-max", prefs.imgLines ? `calc(${prefs.imgLines} * var(--font-size) * var(--line-height, 1.85))` : "none");
+    document.documentElement.classList.toggle("img-gray", !!prefs.imgGray);
     document.documentElement.style.setProperty(
       "--font-size",
       `${prefs.fontSize}px`,
@@ -1688,6 +1696,23 @@ export function App() {
     return () => off?.();
   }, []);
   const tb = (id: string) => !(prefs.hiddenTools ?? []).includes(id);
+  /** 사이드바 섹션 순서 (설정 › 사이드바) */
+  const SECTIONS: [string, string][] = [
+    ["memo", "메모"],
+    ["projects", "프로젝트"],
+    ["ext", "마크다운 폴더"],
+    ["filters", "필터"],
+  ];
+  const secList = [...(prefs.sectionOrder ?? []).filter((x) => SECTIONS.some(([k]) => k === x)), ...SECTIONS.map(([k]) => k).filter((k) => !(prefs.sectionOrder ?? []).includes(k))];
+  const secOrder = (id: string) => secList.indexOf(id);
+  const moveSection = (id: string, d: -1 | 1) => {
+    const l = [...secList];
+    const i = l.indexOf(id);
+    const j = i + d;
+    if (j < 0 || j >= l.length) return;
+    [l[i], l[j]] = [l[j], l[i]];
+    setPrefs({ ...prefs, sectionOrder: l });
+  };
 
   // 대시보드용: 문서 안 항목들
   const items = useMemo(() => {
@@ -2172,7 +2197,8 @@ export function App() {
               </button>
             </>
           ) : (
-            <>
+            <div className="lib-sections">
+              <div className="lib-sec" style={{ order: secOrder("memo") }}>
               <Section id="memo" title="메모">
                 <button
                   className={`row${place?.path === tree.inbox ? " sel" : ""}`}
@@ -2195,6 +2221,8 @@ export function App() {
                   parent={tree.notes}
                 />
               </Section>
+              </div>
+              <div className="lib-sec" style={{ order: secOrder("projects") }}>
               <Section
                 id="projects"
                 title="프로젝트"
@@ -2288,6 +2316,8 @@ export function App() {
                   </>
                 )}
               </Section>
+              </div>
+              <div className="lib-sec" style={{ order: secOrder("ext") }}>
               <Section
                 id="ext"
                 title="마크다운 폴더"
@@ -2317,6 +2347,8 @@ export function App() {
                   </button>
                 )}
               </Section>
+              </div>
+              <div className="lib-sec" style={{ order: secOrder("filters") }}>
               <Section
                 id="filters"
                 title="필터"
@@ -2363,13 +2395,14 @@ export function App() {
                   </button>
                 ))}
               </Section>
-              <Todo name="iCloud 동기화" onTodo={todo}>
+              </div>
+              <div className="lib-sec" style={{ order: 99 }}><Todo name="iCloud 동기화" onTodo={todo}>
                 <span className="row">
                   <Ico name="cloud" />
                   <span className="nm">iCloud 동기화</span>
                 </span>
-              </Todo>
-            </>
+              </Todo></div>
+            </div>
           )}
 
           <div className="lib-foot">
@@ -2599,6 +2632,9 @@ export function App() {
                 <b>{r.title || "(빈 시트)"}</b>
                 {r.preview && <span className="pv">{r.preview}</span>}
                 <span className="meta">
+                  {r.goal != null && (
+                    <span className={`goal-ring${r.goal >= 1 ? " done" : ""}`} title={`목표 ${Math.round(r.goal * 100)}%`} style={{ ["--p" as string]: `${Math.min(1, r.goal) * 360}deg` }} />
+                  )}
                   {fmtDate(r.modified)}
                   {r.favorite && " ★"}
                   {r.keywords.map((k) => (
@@ -2640,8 +2676,7 @@ export function App() {
         </section>
       )}
 
-      <main
-        className={`edit${side && current && glueDocs.length < 2 ? " split" : ""}`}
+      <main className={`edit${side && current && glueDocs.length < 2 ? " split" : ""}${prefs.editorLight ? " edit-light" : ""}`}
       >
         {!hideUI && (
           <div
@@ -2933,6 +2968,18 @@ export function App() {
                     {label}
                   </button>
                 ))}
+                {!isFile && (
+                  <button
+                    title="고른 글을 이 시트의 노트로 (대시보드 › 노트)"
+                    onClick={() => {
+                      const t = editor.current?.selection().text.trim();
+                      if (!t || !current) return;
+                      void api.addNote(current.path, t).then((x) => (setExtras(x), say("노트로 붙였습니다 (대시보드 › 노트)")));
+                    }}
+                  >
+                    노트로
+                  </button>
+                )}
               </div>
             )}
           </>
@@ -3541,6 +3588,41 @@ export function App() {
               hidden={prefs.hiddenTools ?? []}
               onChange={(hiddenTools) => setPrefs({ ...prefs, hiddenTools })}
             />
+            <h3>사이드바 순서</h3>
+            <div className="sec-order">
+              {secList.map((id, i) => (
+                <div key={id}>
+                  <span>{SECTIONS.find(([k]) => k === id)?.[1]}</span>
+                  <button disabled={i === 0} onClick={() => moveSection(id, -1)} title="위로">
+                    ↑
+                  </button>
+                  <button disabled={i === secList.length - 1} onClick={() => moveSection(id, 1)} title="아래로">
+                    ↓
+                  </button>
+                </div>
+              ))}
+            </div>
+            <h3>에디터 보기</h3>
+            <label>
+              <input type="checkbox" checked={!!prefs.paraNumbers} onChange={(e) => setPrefs({ ...prefs, paraNumbers: e.target.checked })} /> 문단 번호 (왼쪽 여백)
+            </label>
+            <label>
+              <input type="checkbox" checked={!!prefs.editorLight} onChange={(e) => setPrefs({ ...prefs, editorLight: e.target.checked })} /> 어두운 테마에서도 에디터는 밝게
+            </label>
+            <label>
+              그림 미리보기 높이
+              <select value={prefs.imgLines ?? 0} onChange={(e) => setPrefs({ ...prefs, imgLines: Number(e.target.value) })}>
+                <option value={0}>제한 없음</option>
+                {[3, 5, 8, 12, 20].map((n) => (
+                  <option key={n} value={n}>
+                    {n}줄까지
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <input type="checkbox" checked={!!prefs.imgGray} onChange={(e) => setPrefs({ ...prefs, imgGray: e.target.checked })} /> 그림 미리보기 흑백
+            </label>
             <h3>관리 · 도움말</h3>
             <div className="row-btns left">
               <button onClick={() => (setSettings(false), setKwOpen(true))}>

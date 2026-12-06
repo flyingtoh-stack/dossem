@@ -699,3 +699,28 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none 
 .overlay > .panel { max-height: calc(88vh - 24px); overflow-y: auto; overscroll-behavior: contain; }
 .row-btns.left { flex-wrap: wrap; } .row-btns.left button { white-space: nowrap; }
 .row-btns .primary:disabled, .dialog-btns .primary:disabled { opacity: .45; cursor: default; }
+.lib-sections { display: flex; flex-direction: column; }
+
+/* 목록의 목표 링 */
+.goal-ring { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; background: conic-gradient(var(--accent) var(--p, 0deg), color-mix(in srgb, var(--text) 15%, transparent) 0); -webkit-mask: radial-gradient(circle, transparent 2.5px, #000 3px); mask: radial-gradient(circle, transparent 2.5px, #000 3px); }
+.goal-ring.done { background: #3aa45b; -webkit-mask: none; mask: none; }
+
+/* 동영상·그림 미리보기 */
+.gb-imgprev img, .gb-imgprev video { max-height: var(--img-max, none); }
+.gb-video video { max-width: 100%; border-radius: 6px; display: block; }
+html.img-gray .gb-imgprev img, html.img-gray .gb-imgprev video { filter: grayscale(1); }
+
+/* 문단 번호 */
+.editor-host .gb-paranum { color: var(--syntax); font: 11px/inherit var(--sans); background: transparent; border: 0; }
+.editor-host .cm-gutters { background: transparent; border: 0; }
+.editor-host .gb-paranum .cm-gutterElement { padding: 0 10px 0 6px; }
+
+/* 어두운 테마에서도 에디터는 밝게 */
+.edit.edit-light { --bg: #fbfaf7; --text: #24272c; --line: #e2ded6; --muted: #8a8f98; --syntax: #b9bdc4; --mark: #fff0a6; --accent-soft: #dcecea; --comment: #8c7a3c; color-scheme: light; background: var(--bg); color: var(--text); }
+
+/* 사이드바 순서 */
+.sec-order div { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 13px; }
+.sec-order span { width: 110px; }
+.sec-order button { border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); width: 26px; height: 22px; cursor: pointer; }
+.sec-order button:disabled { opacity: .3; cursor: default; }
+.edit.edit-light { --btn-bg: color-mix(in srgb, var(--text) 6%, var(--bg)); --btn-line: color-mix(in srgb, var(--text) 10%, transparent); --btn-ink: color-mix(in srgb, var(--text) 78%, transparent); --btn-bg-solid: #fff; --selbg: rgba(84, 140, 235, .28); }

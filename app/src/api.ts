@@ -38,6 +38,8 @@ export interface SheetRow {
   material: boolean;
   favorite: boolean;
   keywords: string[];
+  /** 목표 진행 0~1 (목표 없으면 없음) */
+  goal?: number | null;
 }
 export interface SheetDoc {
   path: string;

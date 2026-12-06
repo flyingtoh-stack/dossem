@@ -81,6 +81,8 @@ pub struct SheetRow {
     pub material: bool,
     pub favorite: bool,
     pub keywords: Vec<String>,
+    /// 목표 진행 (0~1, 넘으면 1 이상). 목표가 없으면 없음 — 목록의 진행 링
+    pub goal: Option<f32>,
 }
 
 #[derive(Serialize)]
@@ -281,6 +283,11 @@ impl AppState {
 
     pub(crate) fn row(&self, dir: &Path, info: SheetInfo, text: &str) -> SheetRow {
         let (title, preview) = title_and_preview(text, 140);
+        let st = stats(text);
+        let goal = info
+            .goal
+            .as_ref()
+            .map(|g| goals::progress(g, metric_value(g.metric, &st)).ratio as f32);
         SheetRow {
             path: s(dir),
             id: info.id,
@@ -288,10 +295,11 @@ impl AppState {
             preview,
             created: info.created,
             modified: info.modified,
-            chars: stats(text).chars,
+            chars: st.chars,
             material: info.material,
             favorite: info.favorite,
             keywords: info.keywords,
+            goal,
         }
     }
 
