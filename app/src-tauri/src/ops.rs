@@ -700,8 +700,7 @@ impl AppState {
     }
 
     pub fn import_file(&self, file: &Path) -> R<SheetRow> {
-        let text = std::fs::read_to_string(file).map_err(e)?;
-        let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+        let text = crate::convert::file_to_markdown(file)?;
         let inbox = s(&self.lib.inbox());
         self.new_sheet(&inbox, &text)
     }

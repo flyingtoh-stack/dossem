@@ -12,6 +12,7 @@
 | 0.14.0 | 2026-12-06 | [v0.14.0.md](v0.14.0.md) | [배포본](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.14.0) |
 | 0.15.0 | 2026-12-06 | [v0.15.0.md](v0.15.0.md) | [배포본](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.15.0) |
 | 0.15.1 | 2026-12-06 | [v0.15.1.md](v0.15.1.md) | [배포본](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.15.1) |
+| 0.16.0 | 2026-12-06 | [v0.16.0.md](v0.16.0.md) | [배포본](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.16.0) |
 | 0.9.1 | 2026-12-05 | [v0.9.1.md](v0.9.1.md) | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.9.1) |
 | 0.9.0 | 2026-12-05 | [v0.9.0.md](v0.9.0.md) | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.9.0) |
 | 0.8.2 | 2026-12-05 | [v0.8.2.md](v0.8.2.md) | [릴리스](https://github.com/flyingtoh-stack/dossem/releases/tag/v0.8.2) |

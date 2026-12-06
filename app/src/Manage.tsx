@@ -242,3 +242,92 @@ export function ToolbarSettings({ hidden, onChange }: { hidden: string[]; onChan
 }
 
 export const isMacApp = inTauri && navigator.platform.toLowerCase().includes('mac');
+
+// ---------- 백업 되살리기 ----------
+const when = (ts: number) => new Date(ts * 1000).toLocaleString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
+const mb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
+
+export function BackupDialog({ onClose, onTaken, say }: { onClose(): void; onTaken(): void; say(m: string): void }) {
+  const [list, setList] = useState<{ ts: number; size: number }[] | null>(null);
+  const [ts, setTs] = useState<number | null>(null);
+  const [sheets, setSheets] = useState<{ path: string; title: string; preview: string; modified: string; place: string }[] | null>(null);
+  const [pick, setPick] = useState<string[]>([]);
+  const [q, setQ] = useState('');
+  useEffect(() => {
+    void api
+      .backupList()
+      .then(setList)
+      .catch((e) => say(String(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const open = (t: number) => {
+    setTs(t);
+    setSheets(null);
+    setPick([]);
+    void api
+      .backupSheets(t)
+      .then(setSheets)
+      .catch((e) => say(String(e)));
+  };
+  const shown = (sheets ?? []).filter((x) => `${x.title} ${x.preview} ${x.place}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const take = async () => {
+    const n = await api.backupTake(pick);
+    say(`${n}개 시트를 문서함에 사본으로 되살렸습니다`);
+    setPick([]);
+    onTaken();
+  };
+  return (
+    <div className="overlay" onMouseDown={onClose}>
+      <div className="panel backup-dlg" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="백업 되살리기">
+        <h2>백업 되살리기</h2>
+        <p className="hint small">지금 글은 그대로 두고, 고른 시트를 문서함에 사본으로 되살립니다.</p>
+        <div className="bk-cols">
+          <ul className="bk-list">
+            {list && !list.length && <li className="hint">백업이 아직 없습니다 (1시간마다 자동으로 만듭니다)</li>}
+            {list?.map((b) => (
+              <li key={b.ts} className={ts === b.ts ? 'on' : ''} onClick={() => open(b.ts)}>
+                <b>{when(b.ts)}</b>
+                <span>{mb(b.size)}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="bk-sheets">
+            {ts === null ? (
+              <p className="hint">왼쪽에서 백업을 고르세요.</p>
+            ) : !sheets ? (
+              <p className="hint">백업을 여는 중…</p>
+            ) : (
+              <>
+                <input className="kw-find" placeholder="시트 찾기" value={q} onChange={(e) => setQ(e.target.value)} />
+                <ul>
+                  {shown.map((x) => (
+                    <li key={x.path}>
+                      <label>
+                        <input type="checkbox" checked={pick.includes(x.path)} onChange={(e) => setPick((p) => (e.target.checked ? [...p, x.path] : p.filter((y) => y !== x.path)))} />
+                        <span>
+                          <b>{x.title || '(빈 시트)'}</b>
+                          <i>{x.place}</i>
+                          <small>{x.preview}</small>
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="row-btns">
+          {ts !== null && (
+            <button onClick={() => void api.backupFolder(ts).then((p) => api.openPath(p)).catch((e) => say(String(e)))}>이 백업 폴더 열기</button>
+          )}
+          <span className="grow" />
+          <button onClick={onClose}>닫기</button>
+          <button className="primary" disabled={!pick.length} onClick={() => void take()}>
+            {pick.length ? `${pick.length}개 문서함으로 되살리기` : '되살리기'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
