@@ -93,8 +93,8 @@ input, select { font: inherit; color: inherit; }
 .gb-h1 { font-size: 1.55em; }
 .gb-h2 { font-size: 1.3em; }
 .gb-h3 { font-size: 1.12em; }
-.gb-strong { font-weight: 700; }
-.gb-emphasis { font-style: italic; }
+.gb-strong { font-weight: 700; font-synthesis: weight style; }
+.gb-emphasis { font-style: italic; font-synthesis: weight style; }
 .gb-mark { background: var(--mark); border-radius: 2px; }
 .gb-delete { text-decoration: line-through; color: var(--muted); }
 .gb-comment, .gb-commentblock { color: var(--comment); }
@@ -877,3 +877,6 @@ html.vibrant .dash { background: var(--list) !important; }
 .rev-bar button.no { color: #a33; }
 .rev-bar.off { background: color-mix(in srgb, var(--text) 4%, transparent); border-color: var(--line); color: var(--text); }
 .rev-bar.off button { background: none; border-color: var(--line); color: var(--text); }
+
+/* 끌어 옮기기: 줄의 글자·아이콘이 따로 끌리거나 골라지지 않게 (맥 WebKit) */
+.lib .row, .lib .row *, .list .sheet, .list .sheet * { -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }

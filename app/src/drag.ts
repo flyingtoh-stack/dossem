@@ -33,6 +33,9 @@ export function beginDrag(
   onDrop: (r: DropResult) => void,
 ) {
   if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  // 맥(WebKit)이 글자 고르기·자체 끌기(그림·글 끌기)를 시작하면 마우스 이동이 우리에게 오지 않는다 → 막는다
+  e.preventDefault();
+  window.getSelection()?.removeAllRanges();
   const x0 = e.clientX;
   const y0 = e.clientY;
   let ghost: HTMLDivElement | null = null;
