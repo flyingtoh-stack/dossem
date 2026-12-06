@@ -256,7 +256,7 @@ pub fn css(s: &ExportStyle, scope: &str) -> String {
         "{root}{{font-family:{fam};font-size:{size}pt;line-height:{lh};color:#111;word-break:keep-all;text-align:{align};hyphens:{hyph}}}\
     {p}{{margin:0 0 {gap}em;text-indent:{indent};orphans:2;widows:2}}\
     {h}{{line-height:1.3;text-align:{head_align};text-indent:0;break-after:avoid}}\
-    {h1}{{font-size:1.75em;margin:0 0 1em}}{h2}{{font-size:1.35em;margin:1.6em 0 .6em}}{h3}{{font-size:1.15em;margin:1.3em 0 .5em}}\
+    {h1}{{font-size:2.3em;margin:0 0 1em}}{h2}{{font-size:1.6em;margin:1.8em 0 .6em}}{h3}{{font-size:1.25em;margin:1.4em 0 .5em}}\
     {li}{{text-indent:0}}{bq}{{margin:1em 0 1em .5em;padding-left:1em;border-left:2px solid #bbb;color:#444}}{bqp}{{text-indent:0}}\
     {mark}{{background:#fff3a0}}{img}{{max-width:100%}}{fig}{{margin:1.2em 0;text-align:center;text-indent:0}}{cap}{{font-size:.85em;color:#555}}\
     {hr}{{border:0;border-top:1px solid #ccc;margin:1.8em 0}}{pre}{{white-space:pre-wrap;font:.85em/1.5 Menlo,monospace;background:#f5f5f5;padding:.8em;text-align:left}}\

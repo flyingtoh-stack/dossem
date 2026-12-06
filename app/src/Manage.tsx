@@ -336,7 +336,7 @@ export function BackupDialog({ onClose, onTaken, say }: { onClose(): void; onTak
 }
 
 // ---------- 글꼴 창 (도구 막대 ‘가’) ----------
-export function FontPop({ x, font, size, lineHeight, lineWidth, headingSize, headingFont, fonts, fontCss, onChange, onClose }: { x: number; font: string; size: number; lineHeight: number; lineWidth: number; headingSize: string; headingFont: string; fonts: { label: string; family: string }[] | null; fontCss(f: string): string; onChange(p: { font?: string; fontSize?: number; lineHeight?: number; lineWidth?: number; headingSize?: string; headingFont?: string }): void; onClose(): void }) {
+export function FontPop({ x, font, size, lineHeight, paraSpace, lineWidth, headingSize, headingFont, fonts, fontCss, onChange, onClose }: { x: number; font: string; size: number; lineHeight: number; paraSpace: number; lineWidth: number; headingSize: string; headingFont: string; fonts: { label: string; family: string }[] | null; fontCss(f: string): string; onChange(p: { font?: string; fontSize?: number; lineHeight?: number; paraSpace?: number; lineWidth?: number; headingSize?: string; headingFont?: string }): void; onClose(): void }) {
   const [q, setQ] = useState('');
   // 본문·제목 중 무엇을 고칠지 (같은 글꼴 목록을 함께 씀 — 설정이 두 벌로 복잡해지지 않게)
   const [part, setPart] = useState<'body' | 'heading'>('body');
@@ -400,7 +400,8 @@ export function FontPop({ x, font, size, lineHeight, lineWidth, headingSize, hea
         {part === 'body' ? (
           <div className="fp-steps">
             {step('크기', `${size}`, () => onChange({ fontSize: Math.max(10, size - 1) }), () => onChange({ fontSize: Math.min(30, size + 1) }))}
-            {step('줄 높이', lineHeight.toFixed(2), () => onChange({ lineHeight: Math.max(1.2, +(lineHeight - 0.05).toFixed(2)) }), () => onChange({ lineHeight: Math.min(2.6, +(lineHeight + 0.05).toFixed(2)) }))}
+            {step('줄 간격', lineHeight.toFixed(2), () => onChange({ lineHeight: Math.max(1.1, +(lineHeight - 0.05).toFixed(2)) }), () => onChange({ lineHeight: Math.min(3, +(lineHeight + 0.05).toFixed(2)) }))}
+            {step('문단 간격', `${paraSpace.toFixed(1)}`, () => onChange({ paraSpace: Math.max(0, +(paraSpace - 0.1).toFixed(1)) }), () => onChange({ paraSpace: Math.min(2, +(paraSpace + 0.1).toFixed(1)) }))}
             {step('행 폭', `${lineWidth}em`, () => onChange({ lineWidth: Math.max(24, lineWidth - 2) }), () => onChange({ lineWidth: Math.min(60, lineWidth + 2) }))}
           </div>
         ) : (
@@ -415,7 +416,7 @@ export function FontPop({ x, font, size, lineHeight, lineWidth, headingSize, hea
             </div>
           </div>
         )}
-        <p className="hint small">{part === 'body' ? '본문 글꼴·크기입니다 (⌘+ ⌘− 로도 크기 조절).' : '# 제목 글꼴·크기입니다. ## ### 은 차례로 작아집니다.'} 내보내기는 내보내기 › 스타일에서 정합니다.</p>
+        <p className="hint small">{part === 'body' ? '본문 글꼴·크기·줄 간격입니다 (제목은 그대로, ⌘+ ⌘− 로도 크기 조절).' : '# 제목 글꼴·크기입니다. ## ### 은 차례로 작아집니다.'} 내보내기는 내보내기 › 스타일에서 정합니다.</p>
       </div>
     </div>
   );

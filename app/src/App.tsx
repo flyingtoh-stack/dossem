@@ -65,6 +65,7 @@ import {
   BookmarksBox,
   CreatedEdit,
   HistoryChart,
+  GoalPop,
   NotesBox,
 } from "./Extras";
 
@@ -385,6 +386,8 @@ export function App() {
     published?: PublishRecord[];
   } | null>(null);
   const [projStats, setProjStats] = useState<ProjectStats | null>(null);
+  /** 프로젝트 목표 팝업 (Ulysses: [목표] [역사]) */
+  const [goalPop, setGoalPop] = useState<null | { tab: "goal" | "history"; edit?: boolean }>(null);
   const [projPop, setProjPop] = useState<null | "stats" | "history" | "menu">(
     null,
   );
@@ -2501,10 +2504,8 @@ export function App() {
                 <h1 title="⋯ › 이름 바꾸기">{project.name}</h1>
                 <button
                   className="proj-goal"
-                  title="프로젝트 목표·통계"
-                  onClick={() =>
-                    setProjPop((x) => (x === "stats" ? null : "stats"))
-                  }
+                  title="프로젝트 목표·쓰기 기록"
+                  onClick={() => (setProjPop(null), setGoalPop((x) => (x ? null : { tab: "goal" })))}
                 >
                   <Ico name="target" size={19} />
                   <span className="pg-text">{projGoalText(projStats)}</span>
@@ -2512,11 +2513,9 @@ export function App() {
                 </button>
                 <div className="proj-tools">
                   <button
-                    title="쓰기 기록 그래프"
-                    className={projPop === "history" ? "on" : ""}
-                    onClick={() =>
-                      setProjPop((x) => (x === "history" ? null : "history"))
-                    }
+                    title="쓰기 기록 (역사)"
+                    className={goalPop?.tab === "history" ? "on" : ""}
+                    onClick={() => (setProjPop(null), setGoalPop((x) => (x?.tab === "history" ? null : { tab: "history" })))}
                   >
                     <Ico name="chart" size={21} />
                   </button>
@@ -4890,7 +4889,7 @@ export function App() {
               </div>
             )}
             <div className="exs-preview">
-              <ExportPreview key={`s-${exFormat}-${exScope}`} format={exFormat} styleId={styleId} author={author} target={exTarget} />
+              <ExportPreview key={`s-${exFormat}-${exScope}`} format={exFormat} styleId={styleId} author={author} target={exTarget} fit />
             </div>
           </div>
           ) : (
@@ -5441,12 +5440,42 @@ export function App() {
           onClose={() => setParaMenu(null)}
         />
       )}
+      {goalPop && project && (
+        <GoalPop
+          tab={goalPop.tab}
+          current={projStats?.goal?.current ?? projStats?.chars ?? 0}
+          unit={goalUnit(projStats)}
+          ratio={projStats?.goal?.ratio ?? null}
+          goalText={
+            projStats?.goal
+              ? `${({ atLeast: "최소", about: "대략", atMost: "최대" } as const)[projStats.goal.goal.type]} ${projStats.goal.target.toLocaleString()} ${goalUnit(projStats)} 쓰기`
+              : null
+          }
+          onEdit={() => setGoalPop({ tab: "goal", edit: true })}
+          onShare={() => void progressImage("copy")}
+          onClose={() => setGoalPop(null)}
+          editor={
+            goalPop.edit && projStats ? (
+              <GoalBox
+                view={projStats.goal}
+                startEdit
+                onClose={() => setGoalPop({ tab: "goal" })}
+                onSet={async (g) => {
+                  setProjStats(await api.setProjectGoal(project.path, g));
+                  setGoalPop({ tab: "goal" });
+                }}
+              />
+            ) : undefined
+          }
+        />
+      )}
       {fontPop !== null && (
         <FontPop
           x={fontPop}
           font={prefs.font}
           size={prefs.fontSize}
           lineHeight={prefs.lineHeight}
+          paraSpace={prefs.paraSpace}
           lineWidth={prefs.lineWidth}
           headingSize={prefs.headingSize ?? "4XL"}
           headingFont={prefs.headingFont ?? ""}
@@ -5624,6 +5653,14 @@ function ItemList({
 
 /** 선 아이콘 (직접 그림) */
 /** 프로젝트 목표 줄 글: 목표가 있으면 목표(예: 95,000 단어), 없으면 지금 글자 수 */
+/** 목표 단위 (글자·단어·문장…) */
+function goalUnit(ps: ProjectStats | null): string {
+  const m = ps?.goal?.goal.metric;
+  if (!m) return "자";
+  const unit = METRICS.find(([k]) => k === m)?.[1].replace(/\(.*\)/, "") ?? "";
+  return unit === "어절" ? "단어" : unit === "글자" || unit === "공백 뺀 글자" ? "자" : unit === "원고지" ? "매" : unit === "읽기 시간" ? "분" : unit;
+}
+
 function projGoalText(ps: ProjectStats | null): string {
   if (!ps) return "프로젝트 통계";
   const g = ps.goal;
